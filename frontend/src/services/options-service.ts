@@ -27,8 +27,6 @@ export async function loadOpts() {
             appState.optionState.opts = globalThis.opts;
             appState.optionState.forms = globalThis.forms;
             appState.optionState.extForms = globalThis.extForms;
-
-            saveOptsWithCallback();
         }
     } catch (error) {
         logger.error('Failed to fetch opts:', error);

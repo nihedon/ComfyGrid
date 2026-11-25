@@ -166,6 +166,7 @@ cython_debug/
 *.mdb
 node_modules/
 settings.toml
+settings.toml.bak
 comfyui.toml
 cache/
 logs/

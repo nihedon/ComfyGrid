@@ -1,4 +1,6 @@
+import os
 from pathlib import Path
+from tempfile import TemporaryDirectory
 
 import toml
 
@@ -38,6 +40,29 @@ def get_options_payload() -> dict:
 
 
 def save_options(settings: dict) -> None:
+    updated = {**state.opts.data, **settings}
+    contents = toml.dumps(updated).encode("utf-8")
+    try:
+        previous = SETTINGS_PATH.read_bytes()
+    except FileNotFoundError:
+        previous = None
+
+    if contents != previous:
+        backup_path = SETTINGS_PATH.with_suffix(".toml.bak")
+        with TemporaryDirectory(dir=SETTINGS_PATH.parent, prefix=".settings-") as directory:
+            temporary = Path(directory) / SETTINGS_PATH.name
+            _write_synced(temporary, contents)
+            if previous is not None:
+                backup = Path(directory) / backup_path.name
+                _write_synced(backup, previous)
+                backup.replace(backup_path)
+            temporary.replace(SETTINGS_PATH)
+
     state.opts.data.update(settings)
-    with open(SETTINGS_PATH, "w", encoding="utf-8") as f:
-        toml.dump(state.opts.data, f)
+
+
+def _write_synced(path: Path, contents: bytes) -> None:
+    with path.open("wb") as stream:
+        stream.write(contents)
+        stream.flush()
+        os.fsync(stream.fileno())
