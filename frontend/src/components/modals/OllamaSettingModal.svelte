@@ -20,6 +20,7 @@
   let model = $state('');
   let system = $state('');
   let seedMode = $state<TranslationSeedMode>('fixed');
+  let thinkingMode = $state<'global' | 'on' | 'off'>('global');
   let useGlobalModel = $state(true);
   let useGlobalSystem = $state(true);
   let useGlobalSeedMode = $state(true);
@@ -100,6 +101,7 @@
       const customModel = layout.getTranslateModel(wId);
       const customSystem = layout.getTranslateSystem(wId);
       const customSeedMode = layout.getTranslateSeedMode(wId);
+      const customThinking = layout.getTranslateThinking(wId);
 
       useGlobalModel = !customModel;
       useGlobalSystem = !customSystem;
@@ -108,6 +110,7 @@
       model = customModel ?? optionState.get('ComfyGrid.ollama.model') ?? '';
       system = customSystem ?? optionState.get('ComfyGrid.ollama.system') ?? '';
       seedMode = customSeedMode ?? optionState.get('ComfyGrid.ollama.seed_mode') ?? 'fixed';
+      thinkingMode = customThinking === undefined ? 'global' : customThinking ? 'on' : 'off';
       untrack(() => {
         if (!hasLoadedModels) {
           void fetchModels();
@@ -152,6 +155,7 @@
     } else {
       layout.setTranslateSeedMode(wId, seedMode);
     }
+    layout.setTranslateThinking(wId, thinkingMode === 'global' ? undefined : thinkingMode === 'on');
 
     if (globalChanged) {
       saveOptsWithCallback();
@@ -301,6 +305,16 @@
                 {$t(`opts.ComfyGrid.ollama.seed_mode.choice.${mode}`)}
               </option>
             {/each}
+          </select>
+        </div>
+        <div>
+          <label for="ollama-thinking-mode" class="form-label mb-1">
+            {$t('opts.ComfyGrid.ollama.think.label')}
+          </label>
+          <select id="ollama-thinking-mode" class="form-select" bind:value={thinkingMode}>
+            <option value="global">{$t('ollama.use_global')}</option>
+            <option value="on">{$t('ollama.think.on')}</option>
+            <option value="off">{$t('ollama.think.off')}</option>
           </select>
         </div>
       </div>

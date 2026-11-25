@@ -20,6 +20,7 @@ export class Layout {
     readonly #translateModels = new SvelteMap<string, string>();
     readonly #translateSystems = new SvelteMap<string, string>();
     readonly #translateSeedModes = new SvelteMap<string, TranslationSeedMode>();
+    readonly #translateThinking = new SvelteMap<string, boolean>();
     #showRenderableLessNodes = $state<boolean>(false);
     #showControlLessNodes = $state<boolean>(false);
     #showCollapsedNodes = $state<boolean>(false);
@@ -105,6 +106,13 @@ export class Layout {
         } else {
             this.#translateSeedModes.delete(widgetId);
         }
+    }
+    getTranslateThinking(widgetId: string): boolean | undefined {
+        return this.#translateThinking.get(widgetId);
+    }
+    setTranslateThinking(widgetId: string, think: boolean | undefined) {
+        if (think === undefined) this.#translateThinking.delete(widgetId);
+        else this.#translateThinking.set(widgetId, think);
     }
     get showRenderableLessNodes() {
         return this.#showRenderableLessNodes;
@@ -219,6 +227,9 @@ export class Layout {
             for (const key of Array.from(this.#translateSeedModes.keys())) {
                 if (!validWidgetIds.has(key)) this.#translateSeedModes.delete(key);
             }
+            for (const key of Array.from(this.#translateThinking.keys())) {
+                if (!validWidgetIds.has(key)) this.#translateThinking.delete(key);
+            }
             for (const id of Array.from(this.#translateWidgetIds)) {
                 if (!validWidgetIds.has(id)) this.#translateWidgetIds.delete(id);
             }
@@ -285,6 +296,7 @@ export class Layout {
             translateModels: Object.fromEntries(Array.from(this.#translateModels.entries()).filter(([, v]) => Boolean(v))),
             translateSystems: Object.fromEntries(Array.from(this.#translateSystems.entries()).filter(([, v]) => Boolean(v))),
             translateSeedModes: Object.fromEntries(this.#translateSeedModes),
+            translateThinking: Object.fromEntries(this.#translateThinking),
             showRenderableLessNodes: this.#showRenderableLessNodes,
             showControlLessNodes: this.#showControlLessNodes,
             showCollapsedNodes: this.#showCollapsedNodes,
@@ -345,6 +357,10 @@ export class Layout {
         Object.entries(layout.translateSeedModes ?? {}).forEach(([key, value]) => {
             if (value === 'fixed' || value === 'random') this.#translateSeedModes.set(key, value);
         });
+        this.#translateThinking.clear();
+        for (const [key, value] of Object.entries(layout.translateThinking ?? {})) {
+            if (typeof value === 'boolean') this.#translateThinking.set(key, value);
+        }
         if (layout.showRenderableLessNodes !== undefined) {
             this.#showRenderableLessNodes = layout.showRenderableLessNodes;
         } else {

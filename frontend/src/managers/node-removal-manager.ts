@@ -20,6 +20,7 @@ class NodeRemovalManager {
                 if (layout.translateModels) delete layout.translateModels[id];
                 if (layout.translateSystems) delete layout.translateSystems[id];
                 if (layout.translateSeedModes) delete layout.translateSeedModes[id];
+                if (layout.translateThinking) delete layout.translateThinking[id];
             }
             for (const positions of Object.values(layout.floatingPositions)) {
                 for (const id of removedIds) delete positions[id];

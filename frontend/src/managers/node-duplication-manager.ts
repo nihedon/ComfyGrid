@@ -26,6 +26,8 @@ class NodeDuplicationManager {
                 if (layout.translateModels?.[widget.id]) layout.translateModels[copiedId] = layout.translateModels[widget.id];
                 if (layout.translateSystems?.[widget.id]) layout.translateSystems[copiedId] = layout.translateSystems[widget.id];
                 if (layout.translateSeedModes?.[widget.id]) layout.translateSeedModes[copiedId] = layout.translateSeedModes[widget.id];
+                const think = layout.translateThinking?.[widget.id];
+                if (think !== undefined) layout.translateThinking[copiedId] = think;
             }
             saveLayout(layout);
             await workflowManager.loadCurrentWorkflow();

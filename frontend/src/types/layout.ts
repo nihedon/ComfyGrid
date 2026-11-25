@@ -23,6 +23,7 @@ export type LayoutType = {
     translateModels?: Record<string, string>;
     translateSystems?: Record<string, string>;
     translateSeedModes?: Record<string, TranslationSeedMode>;
+    translateThinking?: Record<string, boolean>;
     showRenderableLessNodes?: boolean;
     showControlLessNodes?: boolean;
     showCollapsedNodes?: boolean;

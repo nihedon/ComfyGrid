@@ -3,7 +3,7 @@ type TranslateTask = () => Promise<void>;
 class TranslationManager {
     readonly #tasks = new Map<string, TranslateTask>();
     readonly #activePromises = new Set<Promise<void>>();
-    readonly #participants = new Map<symbol, { cancel: () => void; registerPending: () => void }>();
+    readonly #participants = new Map<symbol, { cancel: () => void; registerPending?: () => void }>();
     #cancelController = new AbortController();
     #pendingQueueCount = $state(0);
 
@@ -15,19 +15,19 @@ class TranslationManager {
         this.#tasks.delete(id);
     }
 
-    registerCancellation(id: string, cancel: () => void, registerPending: () => void): () => void {
+    registerCancellation(id: string, cancel: () => void, registerPending?: () => void, cancelOnDetach = true): () => void {
         const participant = { cancel, registerPending };
         const key = Symbol(id);
         this.#participants.set(key, participant);
         return () => {
             this.#participants.delete(key);
-            cancel();
+            if (cancelOnDetach) cancel();
         };
     }
 
     registerPendingTranslations() {
         for (const participant of this.#participants.values()) {
-            participant.registerPending();
+            participant.registerPending?.();
         }
     }
 

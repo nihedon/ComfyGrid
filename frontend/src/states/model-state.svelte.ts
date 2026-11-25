@@ -515,6 +515,7 @@ export class ComfyGridWidget<V = string, O = undefined> {
     #options: O = $state();
     #textarea: HTMLTextAreaElement | null = null;
     #isTranslating: boolean = $state(false);
+    translationPhase: 'waiting' | 'generating' = $state('waiting');
     #translationFailed: boolean = $state(false);
     #isDirty: boolean = $state(false);
     triggerTranslation?: (text?: string) => Promise<void>;

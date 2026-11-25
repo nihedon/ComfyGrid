@@ -91,7 +91,13 @@
   {#if widget.isTranslating}
     <span class="badge text-bg-primary ms-2 fs-7 d-inline-flex align-items-center gap-1">
       <Loader2 size={14} class="spin" />
-      {$t('widget.translate.indicator')}
+      <span role="status">
+        {$t(
+          widget.translationPhase === 'generating'
+            ? 'widget.translate.generating'
+            : 'widget.translate.waiting',
+        )}
+      </span>
       <button
         type="button"
         class="btn text-white p-0 border-0 d-inline-flex align-items-center justify-content-center"

@@ -168,6 +168,14 @@
         }
     }
 
+    .widget-wrapper {
+        @extend .widget-stack;
+        &:not(.compact):has(*) {
+            @extend .py-1;
+            @extend .px-2;
+        }
+    }
+
     .node-widget > .widget-stack:has(> :is(.dom-container, .bounding-boxes-widget):is(.fit-node, .fill-json)) {
         flex: 1 1 0;
         height: auto !important;

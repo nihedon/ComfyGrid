@@ -2,6 +2,7 @@ import { tick } from 'svelte';
 import { callLayoutChangedCallbacks } from '@/services/callback-service';
 import { notifyNodeChanged } from '@/services/custom-node-service.svelte';
 import { applyFloatingPositions, loadLayout, saveLayout } from '@/services/gridstack-service';
+import { translationManager } from '@/services/translation-service.svelte';
 import { appState } from '@/states/app-state.svelte';
 import { ComfyGridGroup, ComfyGridNode } from '@/states/model-state.svelte';
 import type { BoardId } from '@/types/board';
@@ -152,6 +153,7 @@ class WorkflowManager {
 
         appState.workspaceState.clearErrorWidgets();
         appState.workspaceState.setGroups(rootGroups);
+        if (translationManager.isTranslating || translationManager.hasPendingTasks) translationManager.cancelAll();
         appState.workspaceState.setNodes(nodes);
         appState.workspaceState.layout.import(layout);
         saveLayout(layout);

@@ -132,6 +132,10 @@ type = "dropdown"
 choices = ["fixed", "random"]
 default = "fixed"
 
+[ComfyGrid.ollama.think]
+type = "checkbox"
+default = false
+
 [ComfyGrid.prompt_pilot.enabled]
 type = "checkbox"
 default = true

@@ -2,6 +2,7 @@ import asyncio
 import json
 import logging
 import urllib.request
+from collections.abc import Callable
 from urllib.error import URLError
 from typing import TypedDict
 
@@ -79,7 +80,15 @@ def get_ollama_models() -> list[str]:
     return [model["name"] for model in get_ollama_model_details()]
 
 
-async def translate_text(model: str | None, prompt: str, system: str | None = None, seed_mode: str | None = None) -> str:
+async def translate_text(
+    model: str | None,
+    prompt: str,
+    system: str | None = None,
+    seed_mode: str | None = None,
+    *,
+    think: bool | None = None,
+    on_generation_started: Callable[[], None] | None = None,
+) -> str:
     """Translate text using local Ollama LLM."""
     if not prompt.strip():
         return prompt
@@ -102,6 +111,7 @@ async def translate_text(model: str | None, prompt: str, system: str | None = No
         "model": model,
         "prompt": prompt,
         "stream": True,
+        "think": think if think is not None else state.opts.data.get("ComfyGrid.ollama.think", False) is True,
         "options": {
             "temperature": 0.3,
             "seed": -1 if (seed_mode or state.opts.data.get("ComfyGrid.ollama.seed_mode", "fixed")) == "random" else 0,
@@ -140,7 +150,11 @@ async def translate_text(model: str | None, prompt: str, system: str | None = No
                     data = json.loads(line)
                     if data.get("error"):
                         raise TranslationError("ollama_error", "Ollama translation failed.", str(data["error"])[:8192])
-                    parts.append(data.get("response", ""))
+                    chunk = data.get("response", "")
+                    if chunk and not parts and on_generation_started is not None:
+                        on_generation_started()
+                    if chunk:
+                        parts.append(chunk)
                     if data.get("done"):
                         completed = True
                         break

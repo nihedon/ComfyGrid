@@ -1,17 +1,16 @@
 <script lang="ts">
   import { onDestroy, untrack } from 'svelte';
-  import { comfyGridApiClient } from '@/api/api-client';
   import AppMenu from '@/components/common/AppMenu.svelte';
   import CodeEditor from '@/components/common/CodeEditor.svelte';
   import { t } from '@/i18n/i18n';
-  import {
-    activateTabForNode,
-    saveLayoutObject,
-    updateBoardFloatingState,
-  } from '@/services/gridstack-service';
+  import { activateTabForNode, updateBoardFloatingState } from '@/services/gridstack-service';
   import { getTextCategory } from '@/services/text-widget-service';
-  import { notifyTranslationError } from '@/services/translation-error-service';
   import { translationManager } from '@/services/translation-service.svelte';
+  import {
+    getTranslateSeedMode,
+    getTranslateThinking,
+    getWidgetTranslation,
+  } from '@/services/widget-translation-service';
   import { appState } from '@/states/app-state.svelte';
   import type { ComfyGridWidget } from '@/states/model-state.svelte';
   import type { BoardId } from '@/types/board';
@@ -33,10 +32,6 @@
 
   const category = $derived(getTextCategory(widget));
   const isTranslate = $derived(category === 'translate');
-  const translateSeedMode = $derived(
-    layout.getTranslateSeedMode(widget.id) ??
-      (appState.optionState.get('ComfyGrid.ollama.seed_mode') === 'random' ? 'random' : 'fixed'),
-  );
 
   function getRawInputValue(): string {
     return widget.rawValue ?? widget.value ?? '';
@@ -46,204 +41,36 @@
     widget.rawValue = value;
   }
 
-  let activeTranslationText = '';
-  let activeTranslationPromise: Promise<void> | null = null;
-  let activeTranslationRequestId = 0;
-  let inputTimer: ReturnType<typeof setTimeout> | null = null;
-  let translationRequestId = 0;
-  // eslint-disable-next-line svelte/prefer-svelte-reactivity
-  const translationControllers = new Set<AbortController>();
-
+  const translation = $derived(getWidgetTranslation(widget));
   const layoutMenuItems = $derived([createGridStackMoveMenu($t, moveToBoard)]);
 
-  async function triggerTranslation(text: string): Promise<void> {
-    if (
-      activeTranslationRequestId === translationRequestId &&
-      activeTranslationText === text &&
-      activeTranslationPromise
-    ) {
-      return activeTranslationPromise;
-    }
-
-    if (activeTranslationPromise) {
-      const requestedVersion = translationRequestId;
-      await activeTranslationPromise;
-      if (requestedVersion !== translationRequestId || !isTranslate) return;
-      return triggerTranslation(text);
-    }
-
-    if (!widget.isDirty && !widget.translationFailed) {
-      return;
-    }
-
-    activeTranslationText = text;
-    const currentReqId = ++translationRequestId;
-    activeTranslationRequestId = currentReqId;
-
-    const execute = async () => {
-      if (!text.trim()) {
-        if (currentReqId === translationRequestId) {
-          widget.value = text;
-          widget.updateValue();
-          widget.isDirty = false;
-          widget.isTranslating = translationControllers.size > 0;
-          widget.translationFailed = false;
-          translationManager.unregister(widget.id);
-        }
-        return;
-      }
-
-      widget.isTranslating = true;
-      widget.translationFailed = false;
-      const model =
-        layout.getTranslateModel(widget.id) || appState.optionState.get('ComfyGrid.ollama.model');
-      const system =
-        layout.getTranslateSystem(widget.id) || appState.optionState.get('ComfyGrid.ollama.system');
-
-      if (!model) {
-        console.warn('Ollama model not specified.');
-        if (currentReqId === translationRequestId) {
-          widget.value = text;
-          notifyTranslationError({ code: 'missing_model' });
-          failTranslation();
-        }
-        return;
-      }
-
-      const controller = new AbortController();
-      translationControllers.add(controller);
-      try {
-        const res = await comfyGridApiClient.translate(
-          model,
-          text,
-          system,
-          controller.signal,
-          translateSeedMode,
-        );
-        if (currentReqId !== translationRequestId) {
-          return;
-        }
-
-        const translated = res.json?.translated_text;
-        const succeeded = res.ok && typeof translated === 'string' && translated.trim() !== '';
-        if (succeeded) {
-          widget.value = translated;
-          widget.updateRawValue({ rawValue: text });
-          widget.isDirty = false;
-        }
-        widget.translationFailed = !succeeded;
-        if (!succeeded) {
-          widget.isDirty = true;
-          notifyTranslationError(
-            res.json?.detail ?? (res.ok ? { code: 'empty' } : undefined),
-            res.status,
-            model,
-          );
-        }
-      } catch (error) {
-        if (currentReqId === translationRequestId) {
-          widget.translationFailed = true;
-          widget.isDirty = true;
-          notifyTranslationError(error, undefined, model);
-        }
-      } finally {
-        if (translationControllers.delete(controller)) {
-          widget.isTranslating = translationControllers.size > 0;
-        }
-        if (currentReqId === translationRequestId) {
-          if (widget.translationFailed) failTranslation();
-          widget.updateValue();
-          saveLayoutObject(layout);
-          registerOrUnregisterPending();
-        }
-      }
-    };
-
-    const promise = execute().finally(() => {
-      if (activeTranslationPromise === promise) {
-        activeTranslationPromise = null;
-        activeTranslationText = '';
-      }
-    });
-    activeTranslationPromise = promise;
-    translationManager.trackPromise(promise);
-
-    return promise;
-  }
-
-  function registerOrUnregisterPending(retryFailed = false) {
-    const timing = appState.optionState.get('ComfyGrid.ollama.translate_timing') ?? 'on_generate';
-    const text = getRawInputValue();
-    const translatedInput = widget.node.comfyNode.properties.rawValues?.[widget.index];
-    if (isTranslate && text.trim() !== '' && translatedInput !== text) {
-      widget.isDirty = true;
-    }
-    if (retryFailed && isTranslate) widget.translationFailed = false;
-    if (
-      isTranslate &&
-      timing !== 'manual' &&
-      widget.isDirty &&
-      !widget.translationFailed &&
-      text.trim() !== ''
-    ) {
-      translationManager.register(widget.id, () => triggerTranslation(text));
-    } else {
-      translationManager.unregister(widget.id);
-    }
-  }
-
-  function invalidateActiveTranslation() {
-    translationRequestId++;
-    widget.isTranslating = translationControllers.size > 0;
-    widget.translationFailed = false;
-  }
-
-  function cancelTranslation() {
-    invalidateActiveTranslation();
-    for (const controller of translationControllers) {
-      controller.abort();
-    }
-    translationControllers.clear();
-    activeTranslationPromise = null;
-    activeTranslationText = '';
-    activeTranslationRequestId = 0;
-    widget.isTranslating = false;
-    if (inputTimer) {
-      clearTimeout(inputTimer);
-      inputTimer = null;
-    }
-    translationManager.unregister(widget.id);
-  }
-
-  function failTranslation() {
-    translationManager.cancelAll();
-    widget.translationFailed = true;
-    widget.isDirty = true;
-  }
-
-  $effect(() =>
-    translationManager.registerCancellation(widget.id, cancelTranslation, () =>
-      registerOrUnregisterPending(true),
-    ),
-  );
+  $effect(() => {
+    const currentTranslation = translation;
+    return translationManager.registerCancellation(
+      widget.id,
+      currentTranslation.cancelTranslation,
+      () => currentTranslation.registerOrUnregisterPending(true),
+      false,
+    );
+  });
 
   function handleManualTranslate() {
     const text = getRawInputValue();
     if (text.trim()) {
       widget.isDirty = true;
-      triggerTranslation(text);
+      translation.triggerTranslation(text);
     }
   }
 
   function handleInput() {
-    invalidateActiveTranslation();
+    translation.invalidateActiveTranslation();
     widget.isDirty = true;
     if (isTranslate) {
       if (!widget.rawValue?.trim()) {
         widget.value = widget.rawValue ?? '';
         widget.updateValue();
       }
-      registerOrUnregisterPending();
+      translation.registerOrUnregisterPending();
     } else {
       widget.invalidateTranslation();
       widget.updateValue();
@@ -254,7 +81,7 @@
     const timing = appState.optionState.get('ComfyGrid.ollama.translate_timing') ?? 'on_generate';
     const text = widget.rawValue ?? '';
     if (isTranslate && timing === 'on_blur' && widget.isDirty) {
-      triggerTranslation(text);
+      translation.triggerTranslation(text);
     }
   }
 
@@ -265,7 +92,7 @@
 
   $effect(() => {
     if (isTranslate) {
-      registerOrUnregisterPending();
+      translation.registerOrUnregisterPending();
     } else {
       widget.translationFailed = false;
       translationManager.unregister(widget.id);
@@ -275,7 +102,7 @@
   let previousOllamaConfig: string | null = null;
   let previousOllamaWidget: ComfyGridWidget | null = null;
   const currentOllamaConfig = $derived(
-    `${layout.getTranslateModel(widget.id) ?? appState.optionState.get('ComfyGrid.ollama.model') ?? ''}::${layout.getTranslateSystem(widget.id) ?? appState.optionState.get('ComfyGrid.ollama.system') ?? ''}::${translateSeedMode}`,
+    `${layout.getTranslateModel(widget.id) ?? appState.optionState.get('ComfyGrid.ollama.model') ?? ''}::${layout.getTranslateSystem(widget.id) ?? appState.optionState.get('ComfyGrid.ollama.system') ?? ''}::${getTranslateSeedMode(widget)}::${getTranslateThinking(widget)}`,
   );
 
   $effect(() => {
@@ -283,23 +110,23 @@
     const currentWidget = widget;
     untrack(() => {
       if (previousOllamaWidget && previousOllamaWidget !== currentWidget) {
-        cancelTranslation();
+        getWidgetTranslation(previousOllamaWidget).cancelTranslation();
       }
       if (
         previousOllamaWidget === currentWidget &&
         previousOllamaConfig !== null &&
         previousOllamaConfig !== config
       ) {
-        invalidateActiveTranslation();
+        translation.invalidateActiveTranslation();
         widget.isDirty = true;
         const text = widget.rawValue ?? '';
         if (isTranslate && text.trim()) {
           const timing =
             appState.optionState.get('ComfyGrid.ollama.translate_timing') ?? 'on_generate';
           if (timing === 'on_generate') {
-            registerOrUnregisterPending(true);
+            translation.registerOrUnregisterPending(true);
           } else {
-            triggerTranslation(text);
+            translation.triggerTranslation(text);
           }
         }
       }
@@ -309,7 +136,6 @@
   });
 
   onDestroy(() => {
-    if (inputTimer) clearTimeout(inputTimer);
     translationManager.unregister(widget.id);
   });
 
@@ -320,11 +146,14 @@
   }
 
   $effect(() => {
-    widget.textarea = textareaElement;
-    widget.triggerTranslation = (t?: string) => {
-      const text = t ?? getRawInputValue();
-      widget.isDirty = true;
-      return triggerTranslation(text);
+    const currentWidget = widget;
+    const currentTranslation = translation;
+    currentWidget.textarea = textareaElement;
+    currentWidget.triggerTranslation = (
+      text = currentWidget.rawValue ?? currentWidget.value ?? '',
+    ) => {
+      currentWidget.isDirty = true;
+      return currentTranslation.triggerTranslation(text);
     };
   });
 </script>
