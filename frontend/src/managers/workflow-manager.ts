@@ -188,7 +188,7 @@ class WorkflowManager {
         if (!app) return;
         for (const comfyNode of app.rootGraph.nodes) {
             const node = appState.workspaceState.getRealNode(String(comfyNode.id));
-            if (node) {
+            if (node && node.mode !== comfyNode.mode) {
                 node.mode = comfyNode.mode as ComfyNodeMode;
             }
         }
