@@ -21,8 +21,6 @@
   const jobThumbMap = new SvelteMap<string, HTMLElement>();
   const nodeThumbMap = new SvelteMap<number, HTMLElement>();
 
-  const showNodeStrip = $derived(galleryState.currentGalleryNodes.length > 1);
-
   const hasSavedImages = $derived(galleryState.galleryJobs.some((job) => job.hasSaved));
 
   const hasViewedImages = $derived(
@@ -425,7 +423,7 @@
       </div>
 
       <!-- Node thumbnails strip (shown only when current job has multiple nodes) -->
-      {#if showNodeStrip}
+      {#if galleryState.showNodeStrip}
         <div
           class="node-thumbnails w-100 d-flex align-items-start gap-2 py-1 px-2 overflow-x-auto"
           bind:this={nodeElementContainer}

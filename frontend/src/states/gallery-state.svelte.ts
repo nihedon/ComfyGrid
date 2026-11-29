@@ -167,6 +167,7 @@ class GalleryState {
     });
 
     readonly currentGalleryNode = $derived<GalleryNode | undefined>(this.currentGalleryNodes[this.#selectedNodeIndex] ?? this.currentGalleryNodes.at(-1));
+    readonly showNodeStrip = $derived(this.currentGalleryNodes.length > 1);
 
     // -----------------------------------------------------------------------
     // Selectors

@@ -3,6 +3,7 @@ import { comfyGridApiClient } from '@/api/api-client';
 import { t } from '@/i18n/i18n';
 import { refreshModels } from '@/services/models-service';
 import { appState } from '@/states/app-state.svelte';
+import type { GalleryNode } from '@/states/gallery-state.svelte';
 import logger from '@/utils/logger';
 
 /**
@@ -20,6 +21,14 @@ class GalleryManager {
         };
     }
 
+    #imageInfo(metadata: Record<string, string>, node: GalleryNode) {
+        return {
+            ...metadata,
+            batchJobIndex: String(node.batchJobIndex),
+            gallerySequence: String(appState.galleryState.showNodeStrip ? node.nodeIndex + 1 : 0),
+        };
+    }
+
     async saveImage(metadata: Record<string, string>) {
         const { url, node } = this.#currentNodeUrl();
         if (!node || !url) return;
@@ -28,9 +37,8 @@ class GalleryManager {
         const finishSave = appState.galleryState.beginSave(node.jobId, node.nodeId, node.batchJobIndex);
         let saved = false;
 
-        metadata.batchJobIndex = String(node.batchJobIndex);
         try {
-            const ret = await comfyGridApiClient.postSaveImage(url, metadata);
+            const ret = await comfyGridApiClient.postSaveImage(url, this.#imageInfo(metadata, node));
             saved = ret.ok;
             if (!ret.ok) {
                 logger.error('Failed to save image', ret.text);
@@ -48,8 +56,6 @@ class GalleryManager {
         const { url, node } = this.#currentNodeUrl();
         if (!node || !url) return;
 
-        metadata.batchJobIndex = String(node.batchJobIndex);
-
         const form = document.createElement('form');
         form.method = 'POST';
         form.action = '/comfygrid/api/download_image';
@@ -59,7 +65,7 @@ class GalleryManager {
         const input = document.createElement('input');
         input.type = 'hidden';
         input.name = 'form';
-        input.value = JSON.stringify({ url, image_info: metadata });
+        input.value = JSON.stringify({ url, image_info: this.#imageInfo(metadata, node) });
         form.appendChild(input);
 
         document.body.appendChild(form);

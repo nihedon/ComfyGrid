@@ -82,8 +82,8 @@ def fetch_bytes(url: str) -> bytes | None:
 
 def format_image_filename(url: str, image_info: dict, ext_override: str | None = None) -> str:
     ext = ext_override if ext_override else os.path.splitext(url)[1].lower()
-    batch_job_index = int(image_info.get("batchJobIndex", "0"))
-    suffix = "_" + str(batch_job_index) if batch_job_index else ""
+    sequence = int(image_info.get("gallerySequence", image_info.get("batchJobIndex", "0")))
+    suffix = f"_{sequence}" if sequence else ""
     try:
         template = state.opts.data.get("ComfyGrid.save.image_filename_format", "[{ckpt_name}]_{datetime}_({seed})")
         return template.format(**image_info) + suffix + ext
