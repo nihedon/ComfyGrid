@@ -554,7 +554,7 @@
                   <Trash2 size={16} />
                 </button>
               {/if}
-              <ModelInfoWrapper {model} {subdirs}>
+              <ModelInfoWrapper {model} {subdirs} showMenuIcons={dir === 'models'}>
                 <Thumbnail {model} type={dir} />
               </ModelInfoWrapper>
             </a>
