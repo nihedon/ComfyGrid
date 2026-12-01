@@ -1,12 +1,161 @@
+import io
+import os
+from stat import FILE_ATTRIBUTE_REPARSE_POINT
 from pathlib import Path
 
 from fastapi import (APIRouter, File, Form, HTTPException, Request, Response,
                      UploadFile)
-from fastapi.responses import JSONResponse, StreamingResponse
+from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
+from PIL import Image
+
+from comfygrid.core.paths import resolve_within
 
 from comfygrid.services import image_service
 
 router = APIRouter()
+
+_IMAGE_TYPES = {".png", ".jpg", ".jpeg", ".webp", ".gif", ".avif", ".jxl", ".bmp"}
+
+
+def _created(path: Path) -> float:
+    stat = path.stat()
+    return getattr(stat, "st_birthtime", stat.st_ctime)
+
+
+def _list_saved_directories(root: Path) -> list[dict]:
+    groups = []
+    pending = [root]
+    while pending:
+        folder = pending.pop()
+        has_images = False
+        try:
+            timestamp = _created(folder)
+            with os.scandir(folder) as entries:
+                for entry in entries:
+                    if entry.is_dir(follow_symlinks=False):
+                        child = Path(entry.path)
+                        if os.name == "nt":
+                            attributes = entry.stat(follow_symlinks=False).st_file_attributes
+                            if attributes & FILE_ATTRIBUTE_REPARSE_POINT and child.resolve() != child:
+                                continue
+                        pending.append(child)
+                    elif not has_images and os.path.splitext(entry.name)[1].lower() in _IMAGE_TYPES:
+                        has_images = entry.is_file(follow_symlinks=False)
+        except OSError:
+            continue
+        groups.append({"folder": folder.relative_to(root).as_posix(), "created": timestamp,
+                       "hasImages": has_images})
+    return sorted(groups, key=lambda group: group["folder"].casefold())
+
+
+@router.get("/saved-images")
+def list_saved_images(tree: bool = False, directories_only: bool = False):
+    root = image_service.saved_image_root(Path.cwd()).resolve()
+    if directories_only:
+        return _list_saved_directories(root)
+    groups = []
+    for directory, children, files in os.walk(root):
+        folder = Path(directory)
+        children[:] = [child for child in children if (folder / child).resolve() == folder / child]
+        names = sorted((name for name in files if Path(name).suffix.lower() in _IMAGE_TYPES
+                        and not (folder / name).is_symlink()), key=str.casefold)
+        if tree:
+            try:
+                timestamp = _created(folder)
+            except FileNotFoundError:
+                continue
+            entries = []
+            for name in names:
+                try:
+                    entries.append({"name": name, "created": _created(folder / name)})
+                except FileNotFoundError:
+                    continue
+            groups.append({"folder": folder.relative_to(root).as_posix(), "created": timestamp, "files": entries})
+        elif names:
+            groups.append({"folder": folder.relative_to(root).as_posix(), "files": names})
+    return sorted(groups, key=lambda group: group["folder"].casefold())
+
+
+def _image_entry(entry):
+    if os.path.splitext(entry.name)[1].lower() in _IMAGE_TYPES and entry.is_file(follow_symlinks=False):
+        stat = entry.stat(follow_symlinks=False)
+        return {"name": entry.name, "created": getattr(stat, "st_birthtime", stat.st_ctime),
+                "version": str(stat.st_mtime_ns)}
+
+
+@router.get("/saved-images/initial")
+def initial_saved_images():
+    root = image_service.saved_image_root(Path.cwd()).resolve()
+    pending = [root]
+    while pending:
+        folder = pending.pop()
+        children = []
+        files = []
+        try:
+            with os.scandir(folder) as entries:
+                for entry in entries:
+                    try:
+                        if entry.is_dir(follow_symlinks=False):
+                            stat = entry.stat(follow_symlinks=False)
+                            if os.name == "nt" and stat.st_file_attributes & FILE_ATTRIBUTE_REPARSE_POINT:
+                                continue
+                            children.append((getattr(stat, "st_birthtime", stat.st_ctime), entry.name))
+                        elif image := _image_entry(entry):
+                            files.append(image)
+                    except OSError:
+                        continue
+        except OSError:
+            continue
+        if files:
+            return {"path": folder.relative_to(root).as_posix(), "files": files}
+        children.sort(key=lambda child: (-child[0], child[1].casefold()))
+        pending.extend(folder / name for _, name in reversed(children))
+    return {"path": "." if root.is_dir() else "", "files": []}
+
+
+@router.get("/saved-images/folder")
+def list_folder_images(path: str):
+    try:
+        folder = resolve_within(image_service.saved_image_root(Path.cwd()), path)
+    except ValueError:
+        raise HTTPException(404)
+    if not folder.is_dir():
+        raise HTTPException(404)
+    entries = []
+    with os.scandir(folder) as children:
+        for child in children:
+            try:
+                if image := _image_entry(child):
+                    entries.append(image)
+            except FileNotFoundError:
+                continue
+    return entries
+
+
+@router.get("/saved-images/file")
+def saved_image(path: str, metadata: bool = False, thumbnail: bool = False):
+    try:
+        target = resolve_within(image_service.saved_image_root(Path.cwd()), path)
+    except ValueError:
+        raise HTTPException(404)
+    if target.suffix.lower() not in _IMAGE_TYPES or not target.is_file():
+        raise HTTPException(404)
+    if metadata:
+        with target.open("rb") as stream:
+            info = image_service.get_metadata(UploadFile(stream, filename=target.name)) or {}
+        return {key: value for key, value in info.items() if not isinstance(value, bytes)} if isinstance(info, dict) else info
+    if thumbnail:
+        with Image.open(target) as img:
+            img.thumbnail((240, 240))
+            buffer = io.BytesIO()
+            img.convert("RGBA").save(buffer, format="WEBP", quality=78)
+        return Response(buffer.getvalue(), media_type="image/webp")
+    if target.suffix.lower() == ".jxl":
+        with Image.open(target) as img:
+            buffer = io.BytesIO()
+            img.save(buffer, format="PNG")
+        return Response(buffer.getvalue(), media_type="image/png")
+    return FileResponse(target)
 
 
 @router.post("/download_image")

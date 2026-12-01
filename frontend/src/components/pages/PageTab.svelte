@@ -2,13 +2,14 @@
   import { workflowManager } from '@/managers/workflow-manager';
   import { updateBoardFloatingState } from '@/services/gridstack-service';
   import { appState } from '@/states/app-state.svelte';
+  import type { PageId } from '@/states/ui-state.svelte';
 
   let {
     id,
     text,
     title,
   }: {
-    id: 'grid' | 'comfyui' | 'files' | 'image-info' | 'settings';
+    id: PageId;
     text: string;
     title?: string;
   } = $props();

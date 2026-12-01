@@ -4,13 +4,11 @@
   import { comfyGridApiClient } from '@/api/api-client';
   import JsonViewer from '@/components/common/JsonViewer.svelte';
   import { t } from '@/i18n/i18n';
-  import { workflowManager } from '@/managers/workflow-manager';
+  import { transferImageWorkflow } from '@/services/image-workflow-transfer';
   import { appState } from '@/states/app-state.svelte';
   import logger from '@/utils/logger';
-  import { getWorkflowLayout } from '@/utils/workflow-layout';
 
   const uiState = appState.uiState;
-  const toastState = appState.toastState;
   let loadRequestId = 0;
   let destroyed = false;
 
@@ -204,35 +202,11 @@
   async function handleTransferToComfyUI(e: Event) {
     e.stopPropagation();
 
-    if (!currentFileName || !currentWorkflowJson) {
-      toastState.addToast({ type: 'warning', message: $t('toast.no_workflow_found') });
-      return;
-    }
-
-    const layout = getWorkflowLayout(
+    await transferImageWorkflow(
+      currentFileName,
       currentWorkflowJson,
       (metadataJson as Record<string, unknown>).comfygrid,
     );
-
-    const ret = await appState.bridge?.loadWorkflow({
-      filename: currentFileName,
-      json: currentWorkflowJson,
-    });
-
-    if (ret?.success) {
-      toastState.addToast({ type: 'success', message: $t('toast.workflow_applied') });
-      await workflowManager.loadCurrentWorkflow(layout);
-
-      if (layout) {
-        toastState.addToast({ type: 'success', message: $t('toast.layout_applied') });
-      } else {
-        toastState.addToast({ type: 'info', message: $t('toast.no_layout_found') });
-      }
-      uiState.activePageId = 'grid';
-    } else {
-      logger.error('Failed to apply workflow:', ret?.error);
-      toastState.addToast({ type: 'error', message: $t('toast.workflow_apply_failed') });
-    }
   }
 </script>
 

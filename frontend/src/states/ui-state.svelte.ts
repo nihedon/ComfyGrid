@@ -1,4 +1,4 @@
-type PageId = 'grid' | 'comfyui' | 'files' | 'image-info' | 'settings';
+export type PageId = 'grid' | 'comfyui' | 'files' | 'image-info' | 'viewer' | 'settings';
 
 class UIState {
     #activePageId: PageId = $state('grid');

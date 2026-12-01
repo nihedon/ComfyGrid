@@ -158,14 +158,16 @@ def get_datetime(image_info: dict) -> datetime:
     return datetime.now()
 
 
+def saved_image_root(output_dir: Path) -> Path:
+    return output_dir / state.opts.data.get("ComfyGrid.save.directory", "save")
+
+
 def make_directory(output_dir: Path, image_info: dict) -> Path:
-    save_dir = state.opts.data.get("ComfyGrid.save.directory", "save")
+    save_dir = saved_image_root(output_dir)
     if state.opts.data.get("ComfyGrid.save.create_subdirectory", True):
         template = state.opts.data.get("ComfyGrid.save.subdirectory_name_format", "{date}")
         subdir = template.format(**image_info)
-        save_dir = output_dir / save_dir / subdir
-    else:
-        save_dir = output_dir / save_dir
+        save_dir = save_dir / subdir
     save_dir.mkdir(parents=True, exist_ok=True)
     return save_dir
 

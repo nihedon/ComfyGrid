@@ -28,6 +28,7 @@
         <Page id="grid" text="Grid" title={workspaceState.layout?.graphId} />
         <Page id="comfyui" text="ComfyUI" />
         <Page id="files" text="Files" />
+        <Page id="viewer" text="Viewer" />
         <Page id="image-info" text="Image Info" />
         <Page id="settings" text="Settings" />
       </ul>
