@@ -1,7 +1,9 @@
 import io
 import os
-from stat import FILE_ATTRIBUTE_REPARSE_POINT
+from dataclasses import dataclass
 from pathlib import Path
+from stat import FILE_ATTRIBUTE_REPARSE_POINT, S_ISDIR
+from threading import Lock
 
 from fastapi import (APIRouter, File, Form, HTTPException, Request, Response,
                      UploadFile)
@@ -22,29 +24,59 @@ def _created(path: Path) -> float:
     return getattr(stat, "st_birthtime", stat.st_ctime)
 
 
+@dataclass(frozen=True)
+class _DirectoryContents:
+    signature: tuple[int, int, int, int]
+    children: list[Path]
+    has_images: bool
+
+
+_directory_cache: dict[Path, _DirectoryContents] = {}
+_directory_cache_lock = Lock()
+
+
+def _scan_directory(folder: Path, signature: tuple[int, int, int, int]) -> _DirectoryContents:
+    children = []
+    has_images = False
+    with os.scandir(folder) as entries:
+        for entry in entries:
+            if entry.is_dir(follow_symlinks=False):
+                children.append(Path(entry.path))
+            elif not has_images and os.path.splitext(entry.name)[1].lower() in _IMAGE_TYPES:
+                has_images = entry.is_file(follow_symlinks=False)
+    return _DirectoryContents(signature, children, has_images)
+
+
 def _list_saved_directories(root: Path) -> list[dict]:
     groups = []
     pending = [root]
-    while pending:
-        folder = pending.pop()
-        has_images = False
-        try:
-            timestamp = _created(folder)
-            with os.scandir(folder) as entries:
-                for entry in entries:
-                    if entry.is_dir(follow_symlinks=False):
-                        child = Path(entry.path)
-                        if os.name == "nt":
-                            attributes = entry.stat(follow_symlinks=False).st_file_attributes
-                            if attributes & FILE_ATTRIBUTE_REPARSE_POINT and child.resolve() != child:
-                                continue
-                        pending.append(child)
-                    elif not has_images and os.path.splitext(entry.name)[1].lower() in _IMAGE_TYPES:
-                        has_images = entry.is_file(follow_symlinks=False)
-        except OSError:
-            continue
-        groups.append({"folder": folder.relative_to(root).as_posix(), "created": timestamp,
-                       "hasImages": has_images})
+    with _directory_cache_lock:
+        scanned = {}
+        while pending:
+            folder = pending.pop()
+            try:
+                stat = folder.lstat()
+                if os.name == "nt" and stat.st_file_attributes & FILE_ATTRIBUTE_REPARSE_POINT:
+                    if folder.resolve() != folder:
+                        continue
+                if not S_ISDIR(stat.st_mode):
+                    continue
+                signature = (stat.st_dev, stat.st_ino, stat.st_ctime_ns, stat.st_mtime_ns)
+                contents = _directory_cache.get(folder)
+                if contents is None or contents.signature != signature:
+                    contents = _scan_directory(folder, signature)
+            except OSError:
+                continue
+            scanned[folder] = contents
+            # A descendant can change without updating its ancestors' timestamps.
+            pending.extend(contents.children)
+            groups.append({
+                "folder": folder.relative_to(root).as_posix(),
+                "created": getattr(stat, "st_birthtime", stat.st_ctime),
+                "hasImages": contents.has_images,
+            })
+        _directory_cache.clear()
+        _directory_cache.update(scanned)
     return sorted(groups, key=lambda group: group["folder"].casefold())
 
 
@@ -81,6 +113,35 @@ def _image_entry(entry):
         stat = entry.stat(follow_symlinks=False)
         return {"name": entry.name, "created": getattr(stat, "st_birthtime", stat.st_ctime),
                 "version": str(stat.st_mtime_ns)}
+
+
+@router.get("/saved-images/directories")
+def list_child_directories(path: str = "."):
+    root = image_service.saved_image_root(Path.cwd()).resolve()
+    try:
+        folder = resolve_within(root, path)
+        directories = []
+        with os.scandir(folder) as entries:
+            for entry in entries:
+                try:
+                    if not entry.is_dir(follow_symlinks=False):
+                        continue
+                    stat = entry.stat(follow_symlinks=False)
+                    if os.name == "nt" and stat.st_file_attributes & FILE_ATTRIBUTE_REPARSE_POINT:
+                        continue
+                    directories.append({
+                        "folder": Path(entry.path).relative_to(root).as_posix(),
+                        "created": getattr(stat, "st_birthtime", stat.st_ctime),
+                    })
+                except FileNotFoundError:
+                    continue
+        return directories
+    except (FileNotFoundError, NotADirectoryError):
+        if folder == root:
+            return []
+        raise HTTPException(404)
+    except ValueError:
+        raise HTTPException(404)
 
 
 @router.get("/saved-images/initial")

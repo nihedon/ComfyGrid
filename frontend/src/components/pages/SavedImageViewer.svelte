@@ -15,19 +15,20 @@
   import { appState } from '@/states/app-state.svelte';
 
   type Entry = { name: string; created: number; version: string };
-  type Folder = { folder: string; created: number; hasImages: boolean };
+  type Folder = { folder: string; created: number };
   type Sort = 'newest' | 'oldest' | 'az' | 'za';
   const api = '/comfygrid/api/saved-images';
   let { active }: { active: boolean } = $props();
   let viewer: HTMLElement;
-  let folders = $state.raw<Folder[]>([]);
+  let directories = $state.raw(new Map<string, Folder[]>());
   let folderPath = $state('');
   let selected = $state('');
   let folderSort = $state<Sort>('newest');
   let imageSort = $state<Sort>('newest');
   let treeOpen = $state(false);
   let panel = $state<'thumbs' | 'meta' | null>(null);
-  let collapsed = $state<string[]>([]);
+  let expanded = $state<string[]>(['.']);
+  let explicitlyClosed = $state<string[]>([]);
   const collator = new Intl.Collator(undefined, { numeric: true });
   function compare(a: string, b: string, at: number, bt: number, sort: Sort) {
     if (sort === 'newest' && at !== bt) return bt - at;
@@ -37,28 +38,11 @@
   function parent(path: string) {
     return path.includes('/') ? path.slice(0, path.lastIndexOf('/')) : '.';
   }
-  const children = $derived.by(() => {
-    const map = new Map<string, Folder[]>();
-    for (const f of folders) {
-      const key = f.folder === '.' ? '' : parent(f.folder);
-      if (!map.has(key)) map.set(key, []);
-      map.get(key)!.push(f);
-    }
-    for (const siblings of map.values())
-      siblings.sort((a, b) => compare(a.folder, b.folder, a.created, b.created, folderSort));
-    return map;
-  });
-  const ordered = $derived.by(() => {
-    const result: Folder[] = [];
-    function visit(key: string) {
-      for (const f of children.get(key) ?? []) {
-        result.push(f);
-        visit(f.folder);
-      }
-    }
-    visit('');
-    return result;
-  });
+  function sortedChildren(path: string) {
+    return [...(directories.get(path) ?? [])].sort((a, b) =>
+      compare(a.folder, b.folder, a.created, b.created, folderSort),
+    );
+  }
   let listing = $state.raw<{ path: string; files: Entry[] }>({ path: '', files: [] });
   let refreshVersion = $state(0);
   let imagesBusy = $state(false);
@@ -73,13 +57,6 @@
   function selectFolder(path: string) {
     folderPath = path;
     selected = '';
-    let ancestor = path;
-    const parents = new Set<string>();
-    while (ancestor && ancestor !== '.') {
-      ancestor = parent(ancestor);
-      parents.add(ancestor);
-    }
-    collapsed = collapsed.filter((p) => !parents.has(p));
   }
   function stepFile(offset: number) {
     if (files.length) selected = files[(index + offset + files.length) % files.length].name;
@@ -88,11 +65,54 @@
     selected = name ?? '';
     imageSort = sort;
   }
+  let steppingFolder = false;
   async function stepFolder(offset: number) {
-    if (!treeLoaded) await loadTree();
-    if (!active || !treeLoaded) return;
-    const next = ordered[ordered.findIndex((f) => f.folder === folderPath) + offset];
-    if (next) selectFolder(next.folder);
+    if (steppingFolder || busy) return;
+    steppingFolder = true;
+    const start = folderPath;
+    const requests = directoryRequests;
+    try {
+      const next = await adjacentFolder(start, offset);
+      if (next && active && !busy && requests === directoryRequests && folderPath === start)
+        selectFolder(next);
+    } catch {
+      error = true;
+    } finally {
+      steppingFolder = false;
+    }
+  }
+
+  async function adjacentFolder(path: string, offset: number) {
+    const requests = directoryRequests;
+    const interrupted = () => busy || requests !== directoryRequests;
+    if (offset > 0) {
+      await loadDirectories(path);
+      if (interrupted()) return;
+      const child = sortedChildren(path)[0];
+      if (child) return child.folder;
+    }
+    while (path !== '.') {
+      const ancestor = parent(path);
+      await loadDirectories(ancestor);
+      if (interrupted()) return;
+      const siblings = sortedChildren(ancestor);
+      const index = siblings.findIndex((folder) => folder.folder === path);
+      if (index < 0) return;
+      const sibling = siblings[index + offset];
+      if (sibling) {
+        path = sibling.folder;
+        while (offset < 0) {
+          await loadDirectories(path);
+          if (interrupted()) return;
+          const lastChild = sortedChildren(path).at(-1);
+          if (!lastChild) break;
+          path = lastChild.folder;
+        }
+        return path;
+      }
+      if (offset < 0) return ancestor;
+      path = ancestor;
+    }
   }
   let busy = $state(false);
   let transferring = $state(false);
@@ -157,15 +177,15 @@
     return () => controller.abort();
   });
 
-  let initialRequest: Promise<void>;
-  let treeLoaded = false;
-  let treeRequest: Promise<void> | undefined;
+  let directoryRequests = new Map<string, Promise<void>>();
   let initializing = $state(true);
   async function initialize() {
     try {
       const res = await fetch(api + '/initial');
       if (!res.ok) throw new Error();
-      listing = await res.json();
+      const initial: typeof listing = await res.json();
+      if (folderPath) return;
+      listing = initial;
       selectFolder(listing.path);
     } catch {
       error = true;
@@ -173,22 +193,71 @@
       initializing = false;
     }
   }
-  function loadTree() {
-    return (treeRequest ??= refresh().finally(() => (treeRequest = undefined)));
+  async function fetchDirectories(path: string): Promise<Folder[]> {
+    const res = await fetch(api + '/directories?path=' + encodeURIComponent(path), {
+      cache: 'no-store',
+    });
+    if (!res.ok) throw new Error();
+    return res.json();
   }
+
+  async function loadDirectories(path: string, force = false) {
+    const pending = directoryRequests.get(path);
+    if (pending) return pending;
+    if (directories.has(path) && !force) return;
+    const requests = directoryRequests;
+    const request = fetchDirectories(path)
+      .then((children) => {
+        if (requests === directoryRequests) directories = new Map(directories).set(path, children);
+      })
+      .finally(() => requests.delete(path));
+    requests.set(path, request);
+    return request;
+  }
+
+  async function toggleFolder(path: string, open: boolean) {
+    if (open) {
+      explicitlyClosed = [...explicitlyClosed, path];
+      expanded =
+        path === '.'
+          ? []
+          : expanded.filter((folder) => folder !== path && !folder.startsWith(path + '/'));
+      return;
+    }
+    error = false;
+    explicitlyClosed = explicitlyClosed.filter((folder) => folder !== path);
+    expanded = [...expanded, path];
+    try {
+      await loadDirectories(path, true);
+    } catch {
+      expanded = expanded.filter((folder) => folder !== path);
+      error = true;
+    }
+  }
+
   async function refresh() {
     busy = true;
-    await initialRequest;
     error = false;
     try {
-      const res = await fetch(api + '?directories_only=true');
-      if (!res.ok) throw new Error();
-      const next: Folder[] = await res.json();
-      folders = next;
-      treeLoaded = true;
-      if (!next.some((f) => f.folder === folderPath))
-        selectFolder(ordered.find((f) => f.hasImages)?.folder ?? ordered[0]?.folder ?? '');
-      imageError = false;
+      const refreshed = new Map<string, Folder[]>();
+      refreshed.set('.', await fetchDirectories('.'));
+      const wanted = folderPath;
+      const segments = wanted && wanted !== '.' ? wanted.split('/') : [];
+      const reopened = ['.'];
+      let restored = '.';
+      for (const segment of segments) {
+        const path = restored === '.' ? segment : restored + '/' + segment;
+        const siblings = refreshed.get(restored) ?? (await fetchDirectories(restored));
+        refreshed.set(restored, siblings);
+        if (!siblings.some((child) => child.folder === path)) break;
+        if (restored !== '.') reopened.push(restored);
+        restored = path;
+      }
+      directoryRequests = new Map();
+      directories = refreshed;
+      expanded = reopened;
+      explicitlyClosed = restored === '.' ? [] : [restored];
+      if (wanted && restored !== wanted) selectFolder(restored);
     } catch {
       error = true;
     } finally {
@@ -207,7 +276,7 @@
     idleTimer = setTimeout(hideActions, 2000);
   }
   onMount(() => {
-    initialRequest = initialize();
+    void initialize();
     return () => clearTimeout(idleTimer);
   });
   $effect(() => {
@@ -234,7 +303,12 @@
       return;
     switch (e.key) {
       case 'Enter':
-        if (!name || e.shiftKey || (e.target instanceof Element && e.target.closest('button,a[href]'))) return;
+        if (
+          !name ||
+          e.shiftKey ||
+          (e.target instanceof Element && e.target.closest('button,a[href]'))
+        )
+          return;
         if (!e.repeat) void fullscreen();
         break;
       case 'ArrowLeft':
@@ -296,7 +370,12 @@
 </script>
 
 <svelte:window onkeydown={keydown} />
-<section bind:this={viewer} class="viewer" style:display={active ? undefined : 'none'} tabindex="-1">
+<section
+  bind:this={viewer}
+  class="viewer"
+  style:display={active ? undefined : 'none'}
+  tabindex="-1"
+>
   {#if error || imagesError}<p role="alert">{$t('viewer.error')}</p>{/if}
   <div class="stage">
     <nav class="rail border-end">
@@ -307,7 +386,7 @@
         aria-label={$t('viewer.folder')}
         onclick={() => {
           treeOpen = !treeOpen;
-          if (treeOpen && !treeLoaded) void loadTree();
+          if (treeOpen && !directories.has('.') && !busy) void refresh();
         }}><FolderTree size={20} /></button
       >
     </nav>
@@ -319,12 +398,12 @@
             class="btn btn-outline-secondary"
             aria-label={$t('viewer.refresh_tree')}
             title={$t('viewer.refresh_tree')}
-            onclick={loadTree}
+            onclick={() => void refresh()}
             disabled={busy}><RefreshCw size={16} /></button
           >
         </div>
         {@render sortMenu(folderSort, (v) => (folderSort = v))}
-        {@render branch('', 0)}
+        {@render folderRow('.', 0)}
       </aside>
     {/if}
     <div class="image-column">
@@ -338,7 +417,12 @@
         onpointerdown={showActions}
       >
         {#if name}
-          {#key url}<img src={url} alt={name} ondblclick={fullscreen} onerror={() => (imageError = true)} />{/key}
+          {#key url}<img
+              src={url}
+              alt={name}
+              ondblclick={fullscreen}
+              onerror={() => (imageError = true)}
+            />{/key}
           <div class="image-actions" class:visible={actionsVisible}>
             {#if document.fullscreenEnabled}<button
                 class="btn btn-dark"
@@ -352,7 +436,9 @@
             </button>
           </div>
           {#if imageError}<span>{$t('viewer.error')}</span>{/if}
-        {:else}<span>{initializing || busy || imagesBusy ? $t('viewer.loading') : $t('viewer.empty')}</span>{/if}
+        {:else}<span
+            >{initializing || busy || imagesBusy ? $t('viewer.loading') : $t('viewer.empty')}</span
+          >{/if}
       </div>
       {#if name}
         <div class="pager-row">
@@ -434,33 +520,35 @@
   </select>
 {/snippet}
 
-{#snippet branch(key: string, depth: number)}
-  {#each children.get(key) ?? [] as item (item.folder)}
-    <div class="folder-row" style:padding-inline-start={depth * 12 + 'px'}>
-      {#if children.has(item.folder)}
-        <button
-          aria-expanded={!collapsed.includes(item.folder)}
-          aria-label={item.folder}
-          onclick={() =>
-            (collapsed = collapsed.includes(item.folder)
-              ? collapsed.filter((p) => p !== item.folder)
-              : [...collapsed, item.folder])}
-        >
-          {#if collapsed.includes(item.folder)}<ChevronRight size={14} />{:else}<ChevronDown
-              size={14}
-            />{/if}
-        </button>
-      {/if}
-      <button
-        class="folder-name"
-        class:active={folderPath === item.folder}
-        title={item.folder}
-        onclick={() => selectFolder(item.folder)}
-        >{item.folder === '.' ? $t('viewer.root') : item.folder.split('/').at(-1)}</button
-      >
-    </div>
-    {#if !collapsed.includes(item.folder)}{@render branch(item.folder, depth + 1)}{/if}
-  {/each}
+{#snippet folderRow(path: string, depth: number)}
+  {@const empty = path !== '.' && directories.get(path)?.length === 0}
+  {@const open = expanded.includes(path) || (empty && !explicitlyClosed.includes(path))}
+  <div class="folder-row" style:padding-inline-start={depth * 12 + 'px'}>
+    <button
+      aria-expanded={open}
+      aria-label={path}
+      disabled={busy}
+      onclick={() => void toggleFolder(path, open)}
+    >
+      {#if open}<ChevronDown size={14} />{:else}<ChevronRight size={14} />{/if}
+    </button>
+    <button
+      class="folder-name"
+      class:active={folderPath === path}
+      title={path}
+      disabled={busy}
+      onclick={() => selectFolder(path)}
+      >{path === '.' ? $t('viewer.root') : path.split('/').at(-1)}</button
+    >
+  </div>
+  {#if open}
+    {#if !error && !directories.has(path)}
+      <p class="small text-body-secondary ps-3 mb-1">{$t('viewer.loading')}</p>
+    {/if}
+    {#each sortedChildren(path) as item (item.folder)}
+      {@render folderRow(item.folder, depth + 1)}
+    {/each}
+  {/if}
 {/snippet}
 
 <style>
