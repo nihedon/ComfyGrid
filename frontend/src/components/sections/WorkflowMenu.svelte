@@ -1,7 +1,9 @@
 <script lang="ts">
-  import { Workflow } from '@lucide/svelte';
+  import { onDestroy } from 'svelte';
+  import { Workflow, X } from '@lucide/svelte';
   import AppMenu from '@/components/common/AppMenu.svelte';
   import { t } from '@/i18n/i18n';
+  import { workflowManager } from '@/managers/workflow-manager';
   import { appState } from '@/states/app-state.svelte';
   import type { OpenWorkflowInfo } from '@/types/comfy-workflow';
   import type { MenuEntry } from '@/types/menu';
@@ -13,8 +15,30 @@
   let isSwitching = $state(false);
 
   function refreshWorkflowTabs() {
-    workflowTabs = appState.bridge?.getOpenWorkflows() ?? [];
+    const next = appState.bridge?.getOpenWorkflows() ?? [];
+    if (
+      next.length !== workflowTabs.length ||
+      next.some(
+        (item, index) =>
+          item.path !== workflowTabs[index].path ||
+          item.name !== workflowTabs[index].name ||
+          item.selected !== workflowTabs[index].selected,
+      )
+    ) {
+      workflowTabs = next;
+    }
   }
+
+  $effect(() => {
+    if (!uiState.workflowMenuOpen) return;
+    // ComfyUI closes tabs asynchronously, including after save confirmation.
+    const interval = setInterval(refreshWorkflowTabs, 200);
+    return () => clearInterval(interval);
+  });
+
+  onDestroy(() => {
+    uiState.workflowMenuOpen = false;
+  });
 
   async function handleSelectTab(item: OpenWorkflowInfo) {
     if (item.selected || isSwitching) return;
@@ -38,6 +62,31 @@
       isSwitching = false;
     }
   }
+  function handleCloseTab(item: OpenWorkflowInfo) {
+    if (isSwitching) return;
+    try {
+      const closing = appState.bridge?.closeWorkflow(item.path, () => {
+        void workflowManager
+          .loadCurrentWorkflow(undefined, { onlyIfChanged: true })
+          .catch((error) => {
+            logger.error('Failed to sync Grid after closing a ComfyUI workflow tab:', error);
+            appState.toastState.addToast({
+              type: 'error',
+              message: $t('toast.workflow_apply_failed'),
+            });
+          });
+      });
+      refreshWorkflowTabs();
+      if (closing?.isModified) {
+        uiState.activePageId = 'comfyui';
+        uiState.needRefresh = true;
+      }
+    } catch (error) {
+      logger.error('Failed to close ComfyUI workflow tab:', error);
+      appState.toastState.addToast({ type: 'error', message: $t('toast.workflow_close_failed') });
+    }
+  }
+
   const items = $derived(
     workflowTabs.map((item): MenuEntry => ({
       id: item.path,
@@ -46,6 +95,11 @@
       selected: item.selected,
       disabled: isSwitching,
       onSelect: () => handleSelectTab(item),
+      trailingAction: {
+        label: $t('menu.close_workflow', { name: item.name }),
+        icon: X,
+        onSelect: () => handleCloseTab(item),
+      },
     })),
   );
 </script>
@@ -53,6 +107,7 @@
 <AppMenu
   {items}
   onOpenChange={(open) => {
+    uiState.workflowMenuOpen = open;
     if (open) refreshWorkflowTabs();
   }}
 >

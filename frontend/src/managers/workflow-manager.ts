@@ -41,9 +41,18 @@ class WorkflowManager {
     #loadedGraph?: ComfyGraph;
     #loadedWorkflowPath?: string;
 
-    async loadCurrentWorkflow(layout?: LayoutType, { preserveTranslations = false } = {}): Promise<void> {
+    async loadCurrentWorkflow(layout?: LayoutType, { preserveTranslations = false, onlyIfChanged = false } = {}): Promise<void> {
+        const graph = appState.comfyUiState.app?.rootGraph;
         const payload = await appState.bridge?.getWorkflow();
         if (payload) {
+            if (
+                onlyIfChanged &&
+                (graph !== appState.comfyUiState.app?.rootGraph ||
+                    (graph === this.#loadedGraph &&
+                        payload.graphId === appState.workspaceState.layout.graphId &&
+                        payload.workflowPath === this.#loadedWorkflowPath))
+            )
+                return;
             await this.handleWorkflow({ ...payload, layout, preserveTranslations });
         }
     }

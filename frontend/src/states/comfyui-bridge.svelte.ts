@@ -47,6 +47,51 @@ export class ComfyUiBridge {
         await api.selectWorkflow(path);
     }
 
+    closeWorkflow(path: string, onActiveWorkflowChanged?: () => void): OpenWorkflowInfo {
+        const workflows = this.getOpenWorkflows();
+        const index = workflows.findIndex((workflow) => workflow.path === path);
+        const doc = appState.comfyUiState.window?.document;
+        const tabs = Array.from(doc?.querySelectorAll('[data-testid="workflow-tab"], .workflow-tab') ?? []);
+        if (
+            index === -1 ||
+            tabs.length !== workflows.length ||
+            tabs.some((tab, i) => tab.querySelector('.workflow-label')?.textContent?.trim() !== workflows[i].name.trim())
+        ) {
+            throw new Error('Could not identify the ComfyUI workflow tab to close.');
+        }
+
+        // Use the native close flow so ComfyUI handles unsaved edits and replacement tabs.
+        const button = tabs[index].querySelector<HTMLButtonElement>('button[data-testid="close-workflow-button"], button.close-button');
+        if (!button || button.disabled) throw new Error('ComfyUI workflow close button is unavailable.');
+        if (workflows[index].selected && onActiveWorkflowChanged) {
+            this.#watchActiveWorkflowClose(path, tabs[index], onActiveWorkflowChanged);
+        }
+        button.click();
+        return workflows[index];
+    }
+
+    #activeCloseObserver?: MutationObserver;
+
+    #watchActiveWorkflowClose(path: string, tab: Element, onChanged: () => void) {
+        this.#activeCloseObserver?.disconnect();
+        const frame = appState.comfyUiState.window;
+        const app = this.#app;
+        if (!frame) return;
+        const observer = new MutationObserver(() => {
+            if (frame !== appState.comfyUiState.window || app !== this.#app) {
+                observer.disconnect();
+                return;
+            }
+            if (tab.isConnected) return;
+            const workflows = this.getOpenWorkflows();
+            if (workflows.some((workflow) => workflow.path === path)) return;
+            observer.disconnect();
+            if (workflows.some((workflow) => workflow.selected)) onChanged();
+        });
+        this.#activeCloseObserver = observer;
+        observer.observe(frame.document.documentElement, { childList: true, subtree: true });
+    }
+
     async saveWorkflow(promptName: (defaultName: string) => string | null): Promise<WorkflowSaveResult | null> {
         const api = appState.comfyUiState.app?.comfyGridWorkflows;
         if (!api?.saveWorkflow) throw new Error('ComfyGrid workflow extension is unavailable. Restart ComfyUI to update it.');

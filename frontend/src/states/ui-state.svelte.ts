@@ -5,6 +5,7 @@ class UIState {
     #activeGridTabId: string = $state('__ungrouped__');
     #isDragging: boolean = $state(false);
     #needRefresh: boolean = $state(false);
+    workflowMenuOpen = $state(false);
     #fileToOpenInImageInfo: File | null = $state(null);
     #metadataToOpenInImageInfo: Record<string, string> | null = $state(null);
 

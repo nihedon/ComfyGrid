@@ -242,9 +242,11 @@
       {#if !launched}
         <SetupScreen onLaunched={handleSetupLaunched} />
       {:else}
-        {#if comfyUiState.graphReady && !initializing && !comfyUiState.transition}
+        {@const ready = comfyUiState.graphReady && !initializing && !comfyUiState.transition}
+        {#if ready || (uiState.workflowMenuOpen && comfyUiState.transition === 'loading')}
           <Header />
-        {:else}
+        {/if}
+        {#if !ready}
           <LoadingScreen {initializing} />
         {/if}
         <Body {initializing} />

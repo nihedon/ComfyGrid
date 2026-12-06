@@ -60,17 +60,34 @@
         {/snippet}
       </Menu.CheckboxItem>
     {:else}
-      <Menu.Item
-        class="dropdown-item cg-menu-item {item.danger ? 'text-danger' : ''}"
-        disabled={item.disabled}
-        title={item.hint}
-        onSelect={() => item.onSelect()}
-      >
-        <span class="cg-menu-icon">
-          {#if item.selected}<Check size={14} />{:else if item.icon}<item.icon size={14} />{/if}
-        </span>
-        <span class="cg-menu-label">{item.label}</span>
-      </Menu.Item>
+      <div class:d-flex={!!item.trailingAction} role="presentation">
+        <Menu.Item
+          class="dropdown-item cg-menu-item {item.danger ? 'text-danger' : ''} {item.trailingAction
+            ? 'flex-grow-1 overflow-hidden'
+            : ''}"
+          disabled={item.disabled}
+          title={item.hint}
+          onSelect={() => item.onSelect()}
+        >
+          <span class="cg-menu-icon">
+            {#if item.selected}<Check size={14} />{:else if item.icon}<item.icon size={14} />{/if}
+          </span>
+          <span class="cg-menu-label">{item.label}</span>
+        </Menu.Item>
+        {#if item.trailingAction}
+          {@const action = item.trailingAction}
+          <Menu.Item
+            class="dropdown-item cg-menu-item w-auto flex-shrink-0"
+            disabled={item.disabled}
+            aria-label={action.label}
+            title={action.label}
+            onSelect={action.onSelect}
+            closeOnSelect={false}
+          >
+            <action.icon size={16} />
+          </Menu.Item>
+        {/if}
+      </div>
     {/if}
   {/each}
 {/snippet}
