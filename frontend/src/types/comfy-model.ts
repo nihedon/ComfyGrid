@@ -1,4 +1,5 @@
 import type { INodeInputSlot, LGraph, LGraphCanvas, LGraphGroup, LGraphNode } from 'litegraph.js';
+import type { ExecutionErrorPayload } from './comfy-event-payload';
 import type { ComfyWorkflowApi } from './comfy-workflow';
 import type { ComfyExtension, ComfyLink, ImageInfo, PromptData, QueuePromptResponse, WidgetContext } from './model-shared';
 
@@ -19,6 +20,8 @@ export interface ComfyCanvas extends LGraphCanvas {
 }
 
 export interface ComfyApp {
+    extensionManager?: { readonly lastExecutionError?: ExecutionErrorPayload | null };
+    readonly lastExecutionError?: ExecutionErrorPayload | null;
     ui?: { settings?: { getSettingValue?: (id: string) => unknown } };
     comfyGridWorkflows?: ComfyWorkflowApi;
     comfyGridDomWidgets?: ComfyDomWidgetApi;

@@ -205,10 +205,17 @@ class WorkflowManager {
             sortOrder: loadedLayout.sortOrder ?? 'default',
         };
 
-        appState.workspaceState.clearErrorWidgets();
-        appState.workspaceState.setGroups(rootGroups);
-        appState.workspaceState.setNodes(nodes);
-        appState.workspaceState.layout.import(layout);
+        workspace.clearErrorWidgets();
+        workspace.setGroups(rootGroups);
+        workspace.setNodes(nodes);
+        workspace.layout.import(layout);
+
+        // ComfyUI keeps the execution error for the active workflow even when Grid is hidden.
+        if (app?.rootGraph.id === graphId) {
+            const executionError = app.extensionManager?.lastExecutionError ?? app.lastExecutionError;
+            const nodeId = executionError?.node_id == null ? undefined : String(executionError.node_id).split(':')[0];
+            if (nodeId && workspace.nodes.has(nodeId)) workspace.addErrorWidget(nodeId, '');
+        }
         saveLayout(layout);
 
         appState.name = name;
