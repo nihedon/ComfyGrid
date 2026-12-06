@@ -248,6 +248,11 @@ export class ComfyGridNode {
 
     constructor(comfyNode: ComfyNode, app: ComfyApp) {
         this.#comfyNode = comfyNode;
+        this.refreshFromGraph(app);
+    }
+
+    refreshFromGraph(app: ComfyApp) {
+        const comfyNode = this.#comfyNode;
         this.#title = comfyNode.title;
         this.#collapsed = comfyNode.collapsed;
         this.#mode = comfyNode.mode as ComfyNodeMode;
@@ -264,10 +269,7 @@ export class ComfyGridNode {
             });
         this.#comfyGroups.length = 0;
         this.#comfyGroups.push(...groups);
-        this.#groups.length = 0;
-        for (const group of this.#comfyGroups) {
-            this.#groups.push(new ComfyGridGroup(group));
-        }
+        this.groups = this.#comfyGroups.map((group) => new ComfyGridGroup(group));
     }
 
     #buildWidgetConfigList(): Array<{

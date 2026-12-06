@@ -25,7 +25,7 @@
     } else if (id === 'grid') {
       if (uiState.needRefresh) {
         uiState.needRefresh = false;
-        workflowManager.loadCurrentWorkflow();
+        workflowManager.loadCurrentWorkflow(undefined, { preserveTranslations: true });
       } else {
         updateBoardFloatingState();
       }

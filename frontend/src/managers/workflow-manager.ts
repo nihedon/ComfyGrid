@@ -6,7 +6,7 @@ import { translationManager } from '@/services/translation-service.svelte';
 import { appState } from '@/states/app-state.svelte';
 import { ComfyGridGroup, ComfyGridNode } from '@/states/model-state.svelte';
 import type { BoardId } from '@/types/board';
-import type { ComfyGroup, ComfyNode } from '@/types/comfy-model';
+import type { ComfyGraph, ComfyGroup, ComfyNode } from '@/types/comfy-model';
 import type { FloatingPosition, LayoutType } from '@/types/layout';
 import type { ComfyNodeMode } from '@/types/model-shared';
 import logger from '@/utils/logger';
@@ -38,18 +38,40 @@ function findParentGroup(child: ComfyGroup, allGroups: ComfyGroup[]): ComfyGroup
 }
 
 class WorkflowManager {
-    async loadCurrentWorkflow(layout?: LayoutType): Promise<void> {
+    #loadedGraph?: ComfyGraph;
+    #loadedWorkflowPath?: string;
+
+    async loadCurrentWorkflow(layout?: LayoutType, { preserveTranslations = false } = {}): Promise<void> {
         const payload = await appState.bridge?.getWorkflow();
         if (payload) {
-            await this.handleWorkflow({ ...payload, layout });
+            await this.handleWorkflow({ ...payload, layout, preserveTranslations });
         }
     }
 
-    async handleWorkflow(payload: { graphId: string; name: string; nodes: ComfyNode[]; layout?: LayoutType }) {
-        const { graphId, nodes: comfyNodes, name, layout: customLayout } = payload;
+    async handleWorkflow(payload: {
+        graphId: string;
+        name: string;
+        nodes: ComfyNode[];
+        layout?: LayoutType;
+        workflowPath?: string;
+        preserveTranslations?: boolean;
+    }) {
+        const { graphId, nodes: comfyNodes, name, layout: customLayout, workflowPath, preserveTranslations } = payload;
         logger.info(`[WORKFLOW_LOG] handleWorkflow start: graphId=${graphId}, name="${name}", nodeCount=${comfyNodes?.length ?? 0}`);
 
         const app = appState.comfyUiState.app;
+        const workspace = appState.workspaceState;
+        const reuseNodes =
+            preserveTranslations && app?.rootGraph === this.#loadedGraph && graphId === workspace.layout.graphId && workflowPath === this.#loadedWorkflowPath;
+        const hasTranslations = translationManager.isTranslating || translationManager.hasPendingTasks;
+        const translatedWidgets =
+            reuseNodes && hasTranslations
+                ? [...workspace.nodes.values()].flatMap((node) =>
+                      node.widgets
+                          .filter((widget) => widget.type === 'customtext' && workspace.layout.isTranslateWidget(widget.id))
+                          .map((widget) => ({ widget, index: widget.index, value: widget.value, rawValue: widget.rawValue })),
+                  )
+                : [];
         if (app?.rootGraph) {
             app.rootGraph.extra = app.rootGraph.extra || {};
             app.rootGraph.extra.comfygrid = app.rootGraph.extra.comfygrid || {};
@@ -58,7 +80,30 @@ class WorkflowManager {
             }
             logger.log('Injected extra.comfygrid:', app.rootGraph.extra.comfygrid);
         }
-        const nodes = ComfyGridNode.sortNodesByPosition(comfyNodes.map((n) => new ComfyGridNode(n, app)));
+        const nodes = ComfyGridNode.sortNodesByPosition(
+            comfyNodes.map((comfyNode) => {
+                const existing = reuseNodes ? workspace.nodes.get(String(comfyNode.id)) : undefined;
+                if (existing?.comfyNode !== comfyNode) return new ComfyGridNode(comfyNode, app);
+                existing.refreshFromGraph(app);
+                return existing;
+            }),
+        );
+        if (hasTranslations) {
+            const retainedNodes = new Set(nodes);
+            if (
+                !reuseNodes ||
+                translatedWidgets.some(
+                    ({ widget, index, value, rawValue }) =>
+                        !retainedNodes.has(widget.node) ||
+                        !widget.node.widgets.includes(widget) ||
+                        widget.index !== index ||
+                        widget.value !== value ||
+                        widget.rawValue !== rawValue,
+                )
+            ) {
+                translationManager.cancelAll();
+            }
+        }
 
         const expandedMap = this.#collectExpandedState(appState.workspaceState.groups);
 
@@ -153,12 +198,13 @@ class WorkflowManager {
 
         appState.workspaceState.clearErrorWidgets();
         appState.workspaceState.setGroups(rootGroups);
-        if (translationManager.isTranslating || translationManager.hasPendingTasks) translationManager.cancelAll();
         appState.workspaceState.setNodes(nodes);
         appState.workspaceState.layout.import(layout);
         saveLayout(layout);
 
         appState.name = name;
+        this.#loadedGraph = app?.rootGraph;
+        this.#loadedWorkflowPath = workflowPath;
 
         await tick();
         applyFloatingPositions(undefined, layout.floatingPositions);

@@ -109,6 +109,7 @@ export class ComfyUiBridge {
         graphId: string;
         name: string;
         nodes: ComfyNode[];
+        workflowPath?: string;
     }> {
         const app = appState.comfyUiState.app;
         const nodes: ComfyNode[] = app.rootGraph.nodes;
@@ -127,6 +128,7 @@ export class ComfyUiBridge {
             graphId: app.rootGraph.id,
             name: title,
             nodes,
+            workflowPath: activeWorkflow?.path,
         };
     }
 
