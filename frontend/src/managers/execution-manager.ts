@@ -7,6 +7,8 @@ import logger from '@/utils/logger';
 import { gallerySession } from './gallery-session-manager';
 import { mediaProcessor } from './media-processor';
 
+const COMPLETION_NOTIFICATION_DELAY_MS = 1000;
+
 /**
  * Maps ComfyGrid WebSocket execution events to UI state and orchestrates the job lifecycle.
  *
@@ -30,7 +32,10 @@ class ExecutionManager {
             gallerySession.finishExecutionRequest();
             throw error;
         }
-        return () => gallerySession.finishExecutionRequest();
+        return () => {
+            gallerySession.finishExecutionRequest();
+            if (this.#completionNotificationPending) this.notifyTaskFinished();
+        };
     }
 
     handleSamplingInfo(payload: { jobId: string; [key: string]: string }) {
@@ -264,14 +269,22 @@ class ExecutionManager {
         appState.executionState.setProcessingJobId('');
     }
 
-    private notifyTimeout: number | null = null;
+    #notifyTimeout: number | null = null;
+    #completionNotificationPending = false;
 
     private notifyTaskFinished() {
-        if (this.notifyTimeout !== null) {
-            globalThis.clearTimeout(this.notifyTimeout);
+        this.#completionNotificationPending = true;
+        if (this.#notifyTimeout !== null) {
+            globalThis.clearTimeout(this.#notifyTimeout);
+            this.#notifyTimeout = null;
         }
+        if (gallerySession.hasPendingExecutionRequests) return;
 
-        this.notifyTimeout = globalThis.setTimeout(() => {
+        this.#notifyTimeout = globalThis.setTimeout(() => {
+            this.#notifyTimeout = null;
+            // Fast jobs can finish while the next prompt of the same batch is still being submitted.
+            if (gallerySession.hasPendingExecutionRequests || gallerySession.activeCount > 0) return;
+            this.#completionNotificationPending = false;
             Notification.requestPermission().then((permission) => {
                 if (permission === 'granted') {
                     const notif: { body: string; icon?: string } = { body: 'Generation completed' };
@@ -280,8 +293,7 @@ class ExecutionManager {
                     new Notification('ComfyGrid', notif);
                 }
             });
-            this.notifyTimeout = null;
-        }, 500);
+        }, COMPLETION_NOTIFICATION_DELAY_MS);
     }
 
     // -----------------------------------------------------------------------
