@@ -80,8 +80,22 @@
     return values;
   });
 
+  const currentModel = $derived(
+    focusSelectedModel && dir === 'models'
+      ? modelList.find((model) => model.path === modalState.selectedModelPath)
+      : undefined,
+  );
+
+  function modelFolder(path: string) {
+    return path.split(/[/\\]/).slice(0, -1).join('/');
+  }
+
   let filterText = $state('');
-  let selectedFolder = $state<string>(untrack(() => optionState.get(folderStorageKey) ?? ''));
+  let selectedFolder = $state<string>(
+    untrack(() =>
+      currentModel ? modelFolder(currentModel.path) : (optionState.get(folderStorageKey) ?? ''),
+    ),
+  );
   let showNsfw = $state(optionState.get('ComfyGrid.ui.show_nsfw'));
   let favoriteOnly = $state(false);
 
@@ -201,17 +215,6 @@
   }
 
   $effect(() => {
-    void filterText;
-    void selectedFolder;
-    void sortMethod;
-    void sortAsc;
-    void showNsfw;
-    void favoriteOnly;
-    currentPage = 0;
-    scrollToTop();
-  });
-
-  $effect(() => {
     optionState.set('ComfyGrid.ui.show_nsfw', showNsfw);
   });
 
@@ -226,7 +229,10 @@
     expandedFolders = new Set(expandedFolders);
   }
 
+  let hasInitializedFolder = false;
+
   function selectFolder(folder: string) {
+    hasInitializedFolder = true;
     selectedFolder = folder;
     optionState.set(folderStorageKey, folder);
     saveOptsWithCallback();
@@ -236,10 +242,28 @@
   $effect(() => {
     const key = folderStorageKey;
     const storedFolder = optionState.get(key) ?? '';
+    const model = currentModel;
     untrack(() => {
-      selectedFolder = storedFolder;
-      expandParentFolders(storedFolder);
+      if (model && !hasInitializedFolder) {
+        hasInitializedFolder = true;
+        selectedFolder = modelFolder(model.path);
+        expandParentFolders(selectedFolder);
+      } else if (!model) {
+        selectedFolder = storedFolder;
+        expandParentFolders(storedFolder);
+      }
     });
+  });
+
+  $effect(() => {
+    void filterText;
+    void selectedFolder;
+    void sortMethod;
+    void sortAsc;
+    void showNsfw;
+    void favoriteOnly;
+    currentPage = 0;
+    scrollToTop();
   });
 
   let hasInitializedFocus = false;
