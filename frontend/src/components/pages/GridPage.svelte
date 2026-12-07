@@ -19,8 +19,21 @@
   const workspaceState = appState.workspaceState;
   const optionState = appState.optionState;
 
-  const sortedGroups = $derived.by(() => {
-    return workspaceState.groups.toSorted(ComfyGridGroup.sortGroupsByPriority);
+  const ungroupedTabId = '__ungrouped__';
+  const hasUngroupedTab = $derived(workspaceState.hasTabContent(ungroupedTabId));
+  const groupTabs = $derived(
+    workspaceState.groups
+      .filter((group) => group.isTabify && workspaceState.hasTabContent(group.id))
+      .toSorted(ComfyGridGroup.sortGroupsByPriority),
+  );
+
+  $effect(() => {
+    if (uiState.activePageId !== 'grid') return;
+    const active = uiState.activeGridTabId;
+    if ((hasUngroupedTab && active === ungroupedTabId) || groupTabs.some((group) => group.id === active))
+      return;
+    const first = hasUngroupedTab ? ungroupedTabId : groupTabs[0]?.id;
+    if (first) uiState.activeGridTabId = first;
   });
 
   const systemMonitor = $derived(optionState.get('ComfyGrid.ui.system_monitor'));
@@ -102,15 +115,15 @@
               style="background-color: var(--bs-body-bg);"
             >
               <ul class="nav nav-tabs flex-grow-1">
-                {#if workspaceState.hasTabContent('__ungrouped__')}
+                {#if hasUngroupedTab}
                   <InnerTab
-                    id="__ungrouped__"
-                    classNames={getTabClassNames('__ungrouped__')}
+                    id={ungroupedTabId}
+                    classNames={getTabClassNames(ungroupedTabId)}
                     text="Nodes"
                     bind:activeTabId={uiState.activeGridTabId}
                   />
                 {/if}
-                {#each sortedGroups.filter((g) => g.isTabify && workspaceState.hasTabContent(g.id)) as group (group.id)}
+                {#each groupTabs as group (group.id)}
                   <InnerTab
                     id={group.id}
                     classNames={getTabClassNames(group.id)}
@@ -143,20 +156,16 @@
               </div>
             </div>
             <div class="py-2">
-              {#if workspaceState.hasTabContent('__ungrouped__')}
-                {#if '__ungrouped__' == uiState.activeGridTabId}
-                  <InnerTabContainer>
-                    <WidgetsSection />
-                  </InnerTabContainer>
-                {/if}
+              {#if hasUngroupedTab && uiState.activeGridTabId === ungroupedTabId}
+                <InnerTabContainer>
+                  <WidgetsSection />
+                </InnerTabContainer>
               {/if}
-              {#each workspaceState.groups as group (group.id)}
-                {#if group.isTabify && workspaceState.hasTabContent(group.id)}
-                  {#if group.id == uiState.activeGridTabId}
-                    <InnerTabContainer>
-                      <WidgetsSection {group} />
-                    </InnerTabContainer>
-                  {/if}
+              {#each groupTabs as group (group.id)}
+                {#if group.id === uiState.activeGridTabId}
+                  <InnerTabContainer>
+                    <WidgetsSection {group} />
+                  </InnerTabContainer>
                 {/if}
               {/each}
             </div>
