@@ -223,6 +223,7 @@
     "menu.title": "メニュー",
     "menu.workflows": "ワークフロー",
     "menu.close_workflow": "{name}を閉じる",
+    "menu.workflow_running": "実行中",
     "workflow.save.filename": "ワークフローのファイル名:",
     "toast.workflow_saved": "ワークフローを保存しました",
     "toast.workflow_thumbnail_save_failed": "ワークフローは保存しましたが、サムネイルを保存できませんでした。",

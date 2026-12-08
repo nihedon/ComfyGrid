@@ -223,6 +223,7 @@
     "menu.title": "Menu",
     "menu.workflows": "Workflows",
     "menu.close_workflow": "Close {name}",
+    "menu.workflow_running": "Running",
     "workflow.save.filename": "Workflow filename:",
     "toast.workflow_saved": "Workflow saved",
     "toast.workflow_thumbnail_save_failed": "Workflow saved, but its thumbnail could not be saved.",

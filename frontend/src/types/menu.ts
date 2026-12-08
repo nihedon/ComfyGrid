@@ -9,6 +9,7 @@ export type MenuEntry =
           kind: 'action';
           onSelect: () => void | Promise<void>;
           selected?: boolean;
+          busyLabel?: string;
           trailingAction?: { label: string; icon: typeof Check; onSelect: () => void };
       })
     | (MenuLabel & { kind: 'submenu'; items: MenuEntry[] })

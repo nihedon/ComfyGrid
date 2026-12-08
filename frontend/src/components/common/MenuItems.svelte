@@ -72,6 +72,9 @@
           <span class="cg-menu-icon">
             {#if item.selected}<Check size={14} />{:else if item.icon}<item.icon size={14} />{/if}
           </span>
+          {#if item.busyLabel}
+            <span class="spinner-border spinner-border-sm flex-shrink-0" role="img" aria-label={item.busyLabel}></span>
+          {/if}
           <span class="cg-menu-label">{item.label}</span>
         </Menu.Item>
         {#if item.trailingAction}

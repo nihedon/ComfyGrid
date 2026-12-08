@@ -22,7 +22,8 @@
         (item, index) =>
           item.path !== workflowTabs[index].path ||
           item.name !== workflowTabs[index].name ||
-          item.selected !== workflowTabs[index].selected,
+          item.selected !== workflowTabs[index].selected ||
+          item.isRunning !== workflowTabs[index].isRunning,
       )
     ) {
       workflowTabs = next;
@@ -93,6 +94,7 @@
       kind: 'action',
       label: item.name,
       selected: item.selected,
+      busyLabel: item.isRunning ? $t('menu.workflow_running') : undefined,
       disabled: isSwitching,
       onSelect: () => handleSelectTab(item),
       trailingAction: {
