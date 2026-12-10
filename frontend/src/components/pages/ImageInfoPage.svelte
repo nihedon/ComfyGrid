@@ -263,6 +263,7 @@
         <div class="mt-3 w-100 px-3">
           <button
             class="btn btn-primary w-100 d-flex align-items-center justify-content-center gap-2"
+            disabled={!appState.comfyUiState.available}
             onclick={(e) => handleTransferToComfyUI(e)}
           >
             <Send size={18} />{$t('imageinfo.send_to_comfyui')}

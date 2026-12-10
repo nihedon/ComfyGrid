@@ -182,6 +182,8 @@ export class ComfyUiBridge {
      * @param batchCount - Number of batches to queue
      */
     async queuePrompt(batchCount: number): Promise<void> {
+        const app = this.#app;
+        if (!app || !appState.comfyUiState.available) return;
         const finishRequest = executionManager.beginExecutionRequest();
         let signal: AbortSignal | undefined;
         let isWaiting = false;
@@ -191,6 +193,7 @@ export class ComfyUiBridge {
             isWaiting = translationManager.isTranslating || translationManager.hasPendingTasks;
             if (isWaiting) translationManager.incrementPendingQueue(batchCount);
             if (!(await translationManager.waitForAllTranslations(signal)) || signal.aborted) return;
+            if (!appState.comfyUiState.available || app !== this.#app) return;
             await this.#app.queuePrompt(0, batchCount);
         } finally {
             if (isWaiting && !signal?.aborted) {
@@ -201,6 +204,8 @@ export class ComfyUiBridge {
     }
 
     async nodeQueue(payload: { nodeId: string }): Promise<void> {
+        const app = this.#app;
+        if (!app || !appState.comfyUiState.available) return;
         const finishRequest = executionManager.beginExecutionRequest();
         let signal: AbortSignal | undefined;
         let isWaiting = false;
@@ -210,6 +215,7 @@ export class ComfyUiBridge {
             isWaiting = translationManager.isTranslating || translationManager.hasPendingTasks;
             if (isWaiting) translationManager.incrementPendingQueue(1);
             if (!(await translationManager.waitForAllTranslations(signal)) || signal.aborted) return;
+            if (!appState.comfyUiState.available || app !== this.#app) return;
             const { nodeId } = payload;
             await nodeQueueManager.queueOutputNodes(this.#app, nodeId);
         } finally {

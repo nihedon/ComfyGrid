@@ -45,6 +45,7 @@
       type="button"
       class="btn btn-primary btn-exec text-nowrap d-flex justify-content-center align-items-center position-relative"
       title={$t('action.execute')}
+      disabled={!appState.comfyUiState.available}
       onclick={handleExecute}
     >
       <Play size={18} class="pe-1" />{$t('action.execute')}

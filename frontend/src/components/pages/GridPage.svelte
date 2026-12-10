@@ -105,11 +105,13 @@
       />
     {/if}
     <div class="flex-grow-1" style="min-width: 0;">
-      <GridStackBoard boardId="Global"></GridStackBoard>
+      <div inert={!appState.comfyUiState.available}>
+        <GridStackBoard boardId="Global"></GridStackBoard>
+      </div>
       <hr class:no-border={!hasGlobalFloatingItems} />
       {#if workspaceState.layout}
         <SplitPane sizes={[70, 30]}>
-          <div class="px-1">
+          <div class="px-1" inert={!appState.comfyUiState.available}>
             <div
               class="d-flex align-items-baseline gap-2 px-1 sticky-top"
               style="background-color: var(--bs-body-bg);"

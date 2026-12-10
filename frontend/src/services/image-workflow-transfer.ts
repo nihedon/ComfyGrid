@@ -6,6 +6,7 @@ import logger from '@/utils/logger';
 import { getWorkflowLayout } from '@/utils/workflow-layout';
 
 export async function transferImageWorkflow(currentFileName: string | null, currentWorkflowJson: Record<string, unknown> | null, comfygrid: unknown) {
+    if (!appState.comfyUiState.available) return;
     const translate = get(t);
     if (!currentFileName || !currentWorkflowJson) {
         appState.toastState.addToast({ type: 'warning', message: translate('toast.no_workflow_found') });

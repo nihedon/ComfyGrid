@@ -11,14 +11,25 @@ import logger from '@/utils/logger';
  * save, download, upload to input, and send to image info.
  */
 class GalleryManager {
+    get canAccessMedia() {
+        const state = appState.comfyUiState;
+        return state.isBackendConnected && (state.mode === 'launch' || state.available);
+    }
+
+    mediaUrl(url: string): string {
+        const state = appState.comfyUiState;
+        if (state.available || state.mode !== 'launch') return url;
+        const source = new URL(url, location.origin);
+        if (source.origin !== location.origin || source.pathname !== '/api/view') return url;
+        source.pathname = '/comfygrid/api/gallery_media';
+        return source.href;
+    }
+
     #currentNodeUrl() {
         const node = appState.galleryState.currentGalleryNode;
         if (!node?.assets) return { url: null, node: null };
-        return {
-            url:
-                node.assets.videoSingle ?? node.assets.originalSingle ?? node.assets.originalCompare?.[appState.galleryState.selectedCompareIndex ?? 0] ?? null,
-            node,
-        };
+        const url = node.assets.videoSingle ?? node.assets.originalSingle ?? node.assets.originalCompare?.[appState.galleryState.selectedCompareIndex ?? 0];
+        return { url: url ? this.mediaUrl(url) : null, node };
     }
 
     #imageInfo(metadata: Record<string, string>, node: GalleryNode) {
@@ -123,11 +134,11 @@ class GalleryManager {
             const params = new URL(url).searchParams;
             const filename = params.get('filename') ?? 'image.png';
 
+            const metadata = appState.galleryState.currentGalleryJob?.metadata;
             const res = await fetch(url);
+            if (!res.ok) throw new Error(`HTTP ${res.status}`);
             const blob = await res.blob();
             const file = new File([blob], filename, { type: blob.type });
-
-            const metadata = appState.galleryState.currentGalleryJob?.metadata;
 
             appState.uiState.fileToOpenInImageInfo = file;
             appState.uiState.metadataToOpenInImageInfo = metadata ?? null;

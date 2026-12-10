@@ -52,12 +52,14 @@
 
   function handleSetupLaunched() {
     launched = true;
+    void checkSetupStatus(true);
   }
 
-  async function checkSetupStatus() {
+  async function checkSetupStatus(modeOnly = false) {
     const res = await comfyGridApiClient.getSetupStatus();
     if (res.ok) {
-      launched = res.json.launched;
+      comfyUiState.mode = res.json.mode;
+      if (!modeOnly && !comfyUiState.workspaceReady) launched = res.json.launched;
     }
   }
 
@@ -105,6 +107,7 @@
 
   $effect(() => {
     if (comfyUiState.graphReady && !initializing && !comfyUiState.transition) {
+      comfyUiState.workspaceReady = true;
       callOptionsChangedCallbacks();
       callUiLoadedCallbacks();
     }
@@ -157,7 +160,7 @@
       return;
     }
     e.preventDefault();
-    uiState.isDragging = true;
+    uiState.isDragging = comfyUiState.available;
   }
 
   function handleDragOver(e: DragEvent) {
@@ -185,6 +188,7 @@
   }
 
   async function handleOpenSetup() {
+    comfyUiState.workspaceReady = false;
     cancelComfyUiTransition();
     try {
       await comfyGridApiClient.postSetupStop();
@@ -237,16 +241,16 @@
 </script>
 
 <svelte:boundary>
-  <main class="vstack h-100 w-100">
+  <main class="vstack h-100 w-100" class:comfyui-offline={comfyUiState.recovering}>
     {#if showScreen}
       {#if !launched}
         <SetupScreen onLaunched={handleSetupLaunched} />
       {:else}
         {@const ready = comfyUiState.graphReady && !initializing && !comfyUiState.transition}
-        {#if ready || (uiState.workflowMenuOpen && comfyUiState.transition === 'loading')}
+        {#if ready || comfyUiState.recovering || (uiState.workflowMenuOpen && comfyUiState.transition === 'loading')}
           <Header />
         {/if}
-        {#if !ready}
+        {#if !ready && !comfyUiState.recovering}
           <LoadingScreen {initializing} />
         {/if}
         <Body {initializing} />

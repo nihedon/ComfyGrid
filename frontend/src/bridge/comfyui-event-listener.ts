@@ -215,6 +215,7 @@ export class ComfyUiEventListener {
 
             try {
                 response = await orgQueuePrompt.apply(api, [index, prompt, ...args]);
+                if (!appState.comfyUiState.started || appState.comfyUiState.api !== api) return response;
                 try {
                     this.#handlePromptQueued(response.prompt_id, prompt);
                     if (nodeQueueManager.getQueueNodeIds().length && prompt.output) {

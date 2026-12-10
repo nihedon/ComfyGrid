@@ -22,7 +22,7 @@
     <div class="d-flex align-items-center pt-2 gap-2">
       <div class="ps-2 d-flex gap-2">
         <GlobalMenu />
-        <WorkflowMenu />
+        <div inert={!appState.comfyUiState.available}><WorkflowMenu /></div>
       </div>
       <ul class="nav nav-tabs navbar-expand-lg flex-row flex-grow-1">
         <Page id="grid" text="Grid" title={workspaceState.layout?.graphId} />
@@ -35,14 +35,14 @@
       {#if systemMonitor === 'top'}
         <SystemMonitorGroup simple className="d-flex gap-1" style="height: 32px;" />
       {/if}
-      <div class="ms-auto pe-3 z-1">
+      <div class="ms-auto pe-3 z-1" inert={!appState.comfyUiState.available}>
         <ActionForm />
       </div>
     </div>
     <!-- svelte-ignore a11y_no_static_element_interactions -->
     <div
       class="drop-overlay position-absolute top-0 start-0 w-100 h-100 d-flex justify-content-center align-items-center"
-      class:visible={uiState.isDragging}
+      class:visible={uiState.isDragging && appState.comfyUiState.available}
       ondragover={(e) => e.preventDefault()}
       ondrop={(e) => fileManager.handleDrop(e)}
     >

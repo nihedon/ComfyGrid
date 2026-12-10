@@ -85,6 +85,7 @@
       kind: 'action',
       label: $t('menu.reload_workflow'),
       icon: Workflow,
+      disabled: !appState.comfyUiState.available,
       onSelect: handleClickReloadGraph,
     },
     {
@@ -92,7 +93,7 @@
       kind: 'action',
       label: $t('menu.update_request'),
       icon: ListRestart,
-      disabled: isRefreshing,
+      disabled: isRefreshing || !appState.comfyUiState.available,
       onSelect: handleRefreshComboInNodes,
     },
     { id: 'files', kind: 'separator' },
@@ -101,12 +102,14 @@
       kind: 'action',
       label: $t('menu.import'),
       icon: FileDown,
+      disabled: !appState.comfyUiState.available,
       onSelect: handleClickImportLayout,
     },
     {
       id: 'workflow',
       kind: 'action',
       label: $t('menu.export.workflow'),
+      disabled: !appState.comfyUiState.available,
       onSelect: handleClickExportWorkflow,
     },
     {
@@ -120,6 +123,7 @@
       kind: 'action',
       label: $t('menu.export.all'),
       icon: FileUp,
+      disabled: !appState.comfyUiState.available,
       onSelect: handleClickExportAll,
     },
     { id: 'setup-separator', kind: 'separator' },
@@ -128,7 +132,7 @@
       kind: 'action',
       label: $t('menu.comfyui.reload'),
       icon: RotateCw,
-      disabled: appState.comfyUiState.transition !== null,
+      disabled: !appState.comfyUiState.started || !appState.comfyUiState.isBackendConnected || appState.comfyUiState.busy,
       onSelect: reloadComfyUi,
     },
     {
@@ -136,7 +140,7 @@
       kind: 'action',
       label: $t('menu.comfyui.restart'),
       icon: Power,
-      disabled: appState.comfyUiState.transition !== null,
+      disabled: !appState.comfyUiState.canRestart,
       onSelect: restartComfyUi,
     },
     {

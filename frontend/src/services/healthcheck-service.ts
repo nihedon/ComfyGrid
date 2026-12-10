@@ -24,6 +24,7 @@ export class ComfyUIHealthCheckService {
 
         socket.onopen = () => {
             if (this.ws !== socket || this.isClosing) return;
+            appState.comfyUiState.statusPending = true;
             appState.comfyUiState.isBackendConnected = true;
             logger.info('[HealthCheck] WebSocket connected');
         };
@@ -33,6 +34,7 @@ export class ComfyUIHealthCheckService {
             try {
                 const data = JSON.parse(event.data);
                 if (data.type === 'comfygrid.comfyui_status' && typeof data.started === 'boolean') {
+                    appState.comfyUiState.statusPending = false;
                     updateComfyUiConnection(data.started);
                 } else if (data.type === 'comfygrid.startup_log' && typeof data.message === 'string') {
                     notifyComfyUiStartupLog();

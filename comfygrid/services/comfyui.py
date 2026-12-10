@@ -56,6 +56,7 @@ class ComfyUIService:
     connect_port: int = DEFAULT_COMFYUI_PORT
     comfyui_args: str = ""
     output_directory: str = ""
+    temp_directory: str = ""
     startup_log_clients: list = []
     startup_downloading: bool = False
     startup_log_queue: Queue
@@ -209,7 +210,9 @@ class ComfyUIService:
                 encoding="utf-8",
                 errors="replace"
             )
-            self.output_directory = rel_to_abs(self.comfyui_path, kwargs.get("output-directory") or "output")
+            base = rel_to_abs(self.comfyui_path, kwargs.get("base-directory") or ".")
+            self.output_directory = rel_to_abs(self.comfyui_path, kwargs.get("output-directory") or os.path.join(base, "output"))
+            self.temp_directory = os.path.join(rel_to_abs(self.comfyui_path, kwargs.get("temp-directory") or base), "temp")
 
             threading.Thread(
                 target=self._monitor_output,

@@ -430,7 +430,7 @@
                 title={$t('viewer.fullscreen')}
                 onclick={fullscreen}><Maximize size={16} /></button
               >{/if}
-            <button class="btn btn-dark" disabled={transferring} onclick={transfer}>
+            <button class="btn btn-dark" disabled={transferring || !appState.comfyUiState.available} onclick={transfer}>
               <Send size={16} />
               {$t('imageinfo.send_to_comfyui')}
             </button>

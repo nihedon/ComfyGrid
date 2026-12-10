@@ -78,6 +78,7 @@
   }
 
   function handleBlur() {
+    if (!appState.comfyUiState.available) return;
     const timing = appState.optionState.get('ComfyGrid.ollama.translate_timing') ?? 'on_generate';
     const text = widget.rawValue ?? '';
     if (isTranslate && timing === 'on_blur' && widget.isDirty) {

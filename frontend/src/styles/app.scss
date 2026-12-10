@@ -309,6 +309,17 @@
     }
 }
 
+.comfyui-offline {
+    [inert]:not(#comfyui-page) {
+        filter: grayscale(65%);
+        opacity: 0.75;
+    }
+
+    .btn:disabled:not([inert] *) {
+        filter: grayscale(65%);
+    }
+}
+
 @keyframes icon-spin {
     from {
         transform: rotate(0deg);

@@ -207,6 +207,27 @@ def _save_model_info(comfyui_path: Path, full_path: Path, path: str, data: dict)
         return JSONResponse({"error": str(e)}, status_code=500)
 
 
+@router.get("/gallery_media")
+def gallery_media(filename: str, subfolder: str = "", type: str = "output", comfy_service: ComfyUIService = Depends(get_comfy_service)):
+    """Serve completed local gallery media when the ComfyUI view endpoint is offline."""
+    roots = {"output": comfy_service.output_directory, "temp": comfy_service.temp_directory}
+    root = roots.get(type)
+    missing = JSONResponse({"error": "Media not found"}, status_code=404)
+    if (comfy_service.mode != "launch" or not root or ":" in filename + subfolder
+            or Path(filename).anchor or Path(subfolder).anchor):
+        return missing
+    if not filename or Path(filename).name != filename:
+        return missing
+    try:
+        path = resolve_within(Path(root), Path(subfolder) / filename)
+        extensions = {".png", ".jpg", ".jpeg", ".webp", ".gif", ".avif", ".bmp", ".mp4", ".webm", ".m4v", ".mkv", ".mov", ".ogv"}
+        if path.suffix.lower() not in extensions or not path.is_file():
+            return missing
+    except (OSError, ValueError):
+        return missing
+    return FileResponse(path, headers={"X-Content-Type-Options": "nosniff"})
+
+
 @router.get("/output={file_path:path}")
 def get_output_file(file_path: str, comfy_service: ComfyUIService = Depends(get_comfy_service)):
     path = file_service.resolve_output_path(comfy_service.output_directory, file_path)
