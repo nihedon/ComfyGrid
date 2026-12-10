@@ -26,10 +26,16 @@ function createWidgetTranslation(widget: ComfyGridWidget) {
     let activeTranslationPromise: Promise<void> | null = null;
     let activeTranslationRequestId = 0;
     let translationRequestId = 0;
+    let deferredBlur = false;
     const translationControllers = new Set<AbortController>();
 
     async function triggerTranslation(text: string): Promise<void> {
         if (!isTranslate()) return;
+        if (widget.node.isMutedOrBypassed) {
+            deferredBlur = appState.optionState.get('ComfyGrid.ollama.translate_timing') === 'on_blur' && !!text.trim();
+            return;
+        }
+        deferredBlur = false;
         if (activeTranslationRequestId === translationRequestId && activeTranslationText === text && activeTranslationPromise) {
             return activeTranslationPromise;
         }
@@ -142,6 +148,10 @@ function createWidgetTranslation(widget: ComfyGridWidget) {
     }
 
     function registerOrUnregisterPending(retryFailed = false) {
+        if (widget.node.isMutedOrBypassed) {
+            translationManager.unregister(widget.id);
+            return;
+        }
         const timing = appState.optionState.get('ComfyGrid.ollama.translate_timing') ?? 'on_generate';
         const text = getRawInputValue();
         const translatedInput = widget.node.comfyNode.properties.rawValues?.[widget.index];
@@ -157,6 +167,7 @@ function createWidgetTranslation(widget: ComfyGridWidget) {
     }
 
     function invalidateActiveTranslation() {
+        deferredBlur = false;
         translationRequestId++;
         widget.isTranslating = translationControllers.size > 0;
         widget.translationFailed = false;
@@ -180,6 +191,22 @@ function createWidgetTranslation(widget: ComfyGridWidget) {
         widget.translationFailed = true;
         widget.isDirty = true;
     }
+
+    // Node modes can change while the widget's Grid tab is unmounted.
+    widget.onTranslationModeChange = () => {
+        if (!isTranslate()) return;
+        const onBlur = appState.optionState.get('ComfyGrid.ollama.translate_timing') === 'on_blur';
+        if (widget.node.isMutedOrBypassed) {
+            const interrupted = onBlur && !!activeTranslationPromise && activeTranslationRequestId === translationRequestId;
+            cancelTranslation();
+            deferredBlur = interrupted;
+            return;
+        }
+        const resume = deferredBlur && onBlur && appState.comfyUiState.available;
+        deferredBlur = false;
+        registerOrUnregisterPending();
+        if (resume && widget.isDirty) void triggerTranslation(getRawInputValue());
+    };
 
     return { triggerTranslation, registerOrUnregisterPending, invalidateActiveTranslation, cancelTranslation };
 }

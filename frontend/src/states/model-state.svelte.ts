@@ -410,6 +410,9 @@ export class ComfyGridNode {
     get mode() {
         return this.#mode;
     }
+    get isMutedOrBypassed() {
+        return this.#mode === COMFY_NODE_MODE.MUTE || this.#mode === COMFY_NODE_MODE.BYPASS;
+    }
     get bgcolor() {
         return this.#bgcolor;
     }
@@ -451,8 +454,12 @@ export class ComfyGridNode {
         this.#showAdvanced = showAdvanced;
     }
     set mode(mode: ComfyNodeMode) {
+        const wasDisabled = this.isMutedOrBypassed;
         this.#mode = mode;
         this.#comfyNode.mode = mode as 0 | 1 | 2 | 3;
+        if (wasDisabled !== this.isMutedOrBypassed) {
+            for (const widget of this.#widgets) widget.onTranslationModeChange?.();
+        }
     }
     set bgcolor(bgcolor: string | null) {
         this.#bgcolor = bgcolor;
@@ -521,6 +528,7 @@ export class ComfyGridWidget<V = string, O = undefined> {
     #translationFailed: boolean = $state(false);
     #isDirty: boolean = $state(false);
     triggerTranslation?: (text?: string) => Promise<void>;
+    onTranslationModeChange?: () => void;
     #callback: (value?: unknown) => void;
 
     constructor(

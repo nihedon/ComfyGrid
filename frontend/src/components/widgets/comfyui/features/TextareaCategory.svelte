@@ -110,6 +110,7 @@
     </span>
   {:else if isTranslate && isManual && widget.isDirty}
     <button
+      disabled={widget.node.isMutedOrBypassed}
       class="badge btn btn-primary ms-2 px-2 d-inline-flex align-items-center gap-1"
       onclick={() => {
         if (onManualTranslate) {
