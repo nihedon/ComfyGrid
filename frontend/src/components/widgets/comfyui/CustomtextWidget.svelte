@@ -44,16 +44,6 @@
   const translation = $derived(getWidgetTranslation(widget));
   const layoutMenuItems = $derived([createGridStackMoveMenu($t, moveToBoard)]);
 
-  $effect(() => {
-    const currentTranslation = translation;
-    return translationManager.registerCancellation(
-      widget.id,
-      currentTranslation.cancelTranslation,
-      () => currentTranslation.registerOrUnregisterPending(true),
-      false,
-    );
-  });
-
   function handleManualTranslate() {
     const text = getRawInputValue();
     if (text.trim()) {

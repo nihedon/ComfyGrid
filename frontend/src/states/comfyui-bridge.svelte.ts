@@ -2,6 +2,7 @@ import { ComfyUiApiHook } from '@/bridge/comfyui-api-hook';
 import { NodeDuplicationError, duplicateNodeAfter } from '@/bridge/node-duplication';
 import { nodeQueueManager } from '@/bridge/node-queue-manager';
 import { executionManager } from '@/managers/execution-manager';
+import { registerWorkflowTranslations } from '@/services/widget-translation-service';
 import { translationManager } from '@/services/translation-service.svelte';
 import type { ComfyGraph, ComfyNode } from '@/types/comfy-model';
 import type { OpenWorkflowInfo, OpenWorkflowSnapshot, WorkflowCapture, WorkflowSaveResult } from '@/types/comfy-workflow';
@@ -188,7 +189,7 @@ export class ComfyUiBridge {
         let signal: AbortSignal | undefined;
         let isWaiting = false;
         try {
-            translationManager.registerPendingTranslations();
+            registerWorkflowTranslations();
             signal = translationManager.cancellationSignal;
             isWaiting = translationManager.isTranslating || translationManager.hasPendingTasks;
             if (isWaiting) translationManager.incrementPendingQueue(batchCount);
@@ -210,7 +211,7 @@ export class ComfyUiBridge {
         let signal: AbortSignal | undefined;
         let isWaiting = false;
         try {
-            translationManager.registerPendingTranslations();
+            registerWorkflowTranslations();
             signal = translationManager.cancellationSignal;
             isWaiting = translationManager.isTranslating || translationManager.hasPendingTasks;
             if (isWaiting) translationManager.incrementPendingQueue(1);

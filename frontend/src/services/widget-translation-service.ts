@@ -6,6 +6,18 @@ import { translationManager } from '@/services/translation-service.svelte';
 import { appState } from '@/states/app-state.svelte';
 import type { ComfyGridWidget } from '@/states/model-state.svelte';
 
+// Grid mounts only the current group. Collect from the workflow at submission time.
+export function registerWorkflowTranslations() {
+    const { nodes, layout } = appState.workspaceState;
+    if (!layout.translateWidgetIds.size) return;
+    for (const node of nodes.values()) {
+        for (const widget of node.widgets) {
+            if (widget.type !== 'customtext' || !layout.isTranslateWidget(widget.id)) continue;
+            getWidgetTranslation(widget).registerOrUnregisterPending(true);
+        }
+    }
+}
+
 export function getTranslateSeedMode(widget: ComfyGridWidget): 'fixed' | 'random' {
     return (
         appState.workspaceState.layout.getTranslateSeedMode(widget.id) ??
@@ -133,7 +145,7 @@ function createWidgetTranslation(widget: ComfyGridWidget) {
             }
         };
 
-        const detach = translationManager.registerCancellation(widget.id, cancelTranslation, undefined, false);
+        const detach = translationManager.registerCancellation(widget.id, cancelTranslation, false);
         const promise = execute().finally(() => {
             detach();
             if (activeTranslationPromise === promise) {
@@ -153,6 +165,8 @@ function createWidgetTranslation(widget: ComfyGridWidget) {
             return;
         }
         const timing = appState.optionState.get('ComfyGrid.ollama.translate_timing') ?? 'on_generate';
+        // A never-mounted editor needs its source preserved before translation replaces widget.value.
+        if (widget.rawValue == null && isTranslate() && timing !== 'manual') widget.initializeRawValue();
         const text = getRawInputValue();
         const translatedInput = widget.node.comfyNode.properties.rawValues?.[widget.index];
         if (isTranslate() && text.trim() !== '' && translatedInput !== text) {
