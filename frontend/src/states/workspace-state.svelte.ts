@@ -17,6 +17,7 @@ export class Layout {
     readonly #jsonWidgetIds = new SvelteSet<string>();
     readonly #promptEditorWidgetIds = new SvelteSet<string>();
     readonly #translateWidgetIds = new SvelteSet<string>();
+    readonly #llamaTranslateModels = new SvelteMap<string, string>();
     readonly #translateModels = new SvelteMap<string, string>();
     readonly #translateSystems = new SvelteMap<string, string>();
     readonly #translateSeedModes = new SvelteMap<string, TranslationSeedMode>();
@@ -77,14 +78,17 @@ export class Layout {
     get translateWidgetIds(): ReadonlySet<string> {
         return this.#translateWidgetIds;
     }
+    private get activeTranslateModels() {
+        return appState.optionState.get('ComfyGrid.translation.engine') === 'llama.cpp' ? this.#llamaTranslateModels : this.#translateModels;
+    }
     getTranslateModel(widgetId: string): string | undefined {
-        return this.#translateModels.get(widgetId);
+        return this.activeTranslateModels.get(widgetId);
     }
     setTranslateModel(widgetId: string, model: string) {
         if (model) {
-            this.#translateModels.set(widgetId, model);
+            this.activeTranslateModels.set(widgetId, model);
         } else {
-            this.#translateModels.delete(widgetId);
+            this.activeTranslateModels.delete(widgetId);
         }
     }
     getTranslateSystem(widgetId: string): string | undefined {
@@ -218,6 +222,9 @@ export class Layout {
                 }
             }
 
+            for (const key of this.#llamaTranslateModels.keys()) {
+                if (!validWidgetIds.has(key)) this.#llamaTranslateModels.delete(key);
+            }
             for (const key of Array.from(this.#translateModels.keys())) {
                 if (!validWidgetIds.has(key)) this.#translateModels.delete(key);
             }
@@ -293,6 +300,7 @@ export class Layout {
             jsonWidgetIds: [...this.#jsonWidgetIds],
             promptEditorWidgetIds: [...this.#promptEditorWidgetIds],
             translateWidgetIds: [...this.#translateWidgetIds],
+            llamaTranslateModels: Object.fromEntries(this.#llamaTranslateModels),
             translateModels: Object.fromEntries(Array.from(this.#translateModels.entries()).filter(([, v]) => Boolean(v))),
             translateSystems: Object.fromEntries(Array.from(this.#translateSystems.entries()).filter(([, v]) => Boolean(v))),
             translateSeedModes: Object.fromEntries(this.#translateSeedModes),
@@ -345,6 +353,8 @@ export class Layout {
         (layout.translateWidgetIds ?? []).forEach((widgetId) => {
             this.#translateWidgetIds.add(widgetId);
         });
+        this.#llamaTranslateModels.clear();
+        for (const [key, value] of Object.entries(layout.llamaTranslateModels ?? {})) this.#llamaTranslateModels.set(key, value);
         this.#translateModels.clear();
         Object.entries(layout.translateModels ?? {}).forEach(([key, value]) => {
             this.#translateModels.set(key, value);

@@ -21,6 +21,7 @@ export type LayoutType = {
     promptEditorWidgetIds?: string[];
     translateWidgetIds?: string[];
     translateModels?: Record<string, string>;
+    llamaTranslateModels?: Record<string, string>;
     translateSystems?: Record<string, string>;
     translateSeedModes?: Record<string, TranslationSeedMode>;
     translateThinking?: Record<string, boolean>;

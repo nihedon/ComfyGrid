@@ -10,6 +10,7 @@
     getTranslateSeedMode,
     getTranslateThinking,
     getWidgetTranslation,
+    translationModelOption,
   } from '@/services/widget-translation-service';
   import { appState } from '@/states/app-state.svelte';
   import type { ComfyGridWidget } from '@/states/model-state.svelte';
@@ -93,7 +94,7 @@
   let previousOllamaConfig: string | null = null;
   let previousOllamaWidget: ComfyGridWidget | null = null;
   const currentOllamaConfig = $derived(
-    `${layout.getTranslateModel(widget.id) ?? appState.optionState.get('ComfyGrid.ollama.model') ?? ''}::${layout.getTranslateSystem(widget.id) ?? appState.optionState.get('ComfyGrid.ollama.system') ?? ''}::${getTranslateSeedMode(widget)}::${getTranslateThinking(widget)}`,
+    `${translationModelOption()}::${layout.getTranslateModel(widget.id) ?? appState.optionState.get(translationModelOption()) ?? ''}::${layout.getTranslateSystem(widget.id) ?? appState.optionState.get('ComfyGrid.ollama.system') ?? ''}::${getTranslateSeedMode(widget)}::${getTranslateThinking(widget)}`,
   );
 
   $effect(() => {

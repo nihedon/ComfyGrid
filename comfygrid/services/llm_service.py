@@ -9,6 +9,7 @@ from typing import TypedDict
 import httpx
 
 from comfygrid.domain import state
+from comfygrid.services.llama_server import llama_server
 
 logger = logging.getLogger(__name__)
 
@@ -88,10 +89,24 @@ async def translate_text(
     *,
     think: bool | None = None,
     on_generation_started: Callable[[], None] | None = None,
+    on_phase: Callable[[str], None] | None = None,
 ) -> str:
     """Translate text using local Ollama LLM."""
     if not prompt.strip():
         return prompt
+
+    if state.opts.data.get("ComfyGrid.translation.engine") == "llama.cpp":
+        opts = state.opts.data
+        try:
+            return await llama_server.translate(
+                model or opts.get("ComfyGrid.llama.model"), prompt,
+                system if system is not None else opts.get("ComfyGrid.ollama.system"),
+                seed_mode or opts.get("ComfyGrid.ollama.seed_mode"),
+                think if think is not None else opts.get("ComfyGrid.ollama.think", False),
+                on_generation_started, on_phase,
+            )
+        except (ValueError, OSError, RuntimeError, httpx.HTTPError) as exc:
+            raise TranslationError("failed", "llama.cpp translation failed.", str(exc)) from exc
 
     models = await asyncio.to_thread(get_ollama_models)
     if not models:

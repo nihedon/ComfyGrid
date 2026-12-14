@@ -11,14 +11,20 @@ from comfygrid.core.config import AppSettings
 from comfygrid.infrastructure.caddy import stop_caddy
 from comfygrid.infrastructure.database import initialize_db
 from comfygrid.services import job_service
+from comfygrid.services.settings_service import load_saved_options
 from comfygrid.services.comfyui import ComfyUIService
 from comfygrid.services.setup_service import install_caddy, start_caddy_proxy
 from comfygrid.services.tag_service import ensure_tag_models_generated
+from comfygrid.services.llama_server import llama_server
 
 
 def create_lifespan(settings: AppSettings):
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
+        try:
+            load_saved_options()
+        except (OSError, ValueError) as e:
+            logging.warning("Failed to read saved options: %s", e)
         try:
             initialize_db()
         except Exception as e:
@@ -43,6 +49,7 @@ def create_lifespan(settings: AppSettings):
         except Exception as e:
             logging.error("Error occurred: %s", e)
         finally:
+            await llama_server.stop()
             await client.aclose()
             log_processor_task.cancel()
             try:

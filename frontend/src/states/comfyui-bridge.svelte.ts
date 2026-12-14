@@ -3,6 +3,9 @@ import { NodeDuplicationError, duplicateNodeAfter } from '@/bridge/node-duplicat
 import { nodeQueueManager } from '@/bridge/node-queue-manager';
 import { executionManager } from '@/managers/execution-manager';
 import { registerWorkflowTranslations } from '@/services/widget-translation-service';
+import { comfyGridApiClient } from '@/api/api-client';
+import { t } from '@/i18n/i18n';
+import { get } from 'svelte/store';
 import { translationManager } from '@/services/translation-service.svelte';
 import type { ComfyGraph, ComfyNode } from '@/types/comfy-model';
 import type { OpenWorkflowInfo, OpenWorkflowSnapshot, WorkflowCapture, WorkflowSaveResult } from '@/types/comfy-workflow';
@@ -178,6 +181,24 @@ export class ComfyUiBridge {
         };
     }
 
+    async #prepareGeneration(signal: AbortSignal): Promise<boolean> {
+        do {
+            if (!(await translationManager.waitForAllTranslations(signal)) || signal.aborted) return false;
+            const options = appState.optionState;
+            if (options.get('ComfyGrid.translation.engine') !== 'llama.cpp' || !options.get('ComfyGrid.llama.unload_before_generation')) return true;
+            try {
+                const result = await comfyGridApiClient.unloadTranslationModel(signal);
+                if (!result.ok) throw new Error(result.json?.detail || `HTTP ${result.status}`);
+            } catch (error) {
+                if (!signal.aborted) {
+                    appState.toastState.addToast({ type: 'error', message: get(t)('translation.unload_failed') + ' ' + String(error) });
+                }
+                return false;
+            }
+        } while (!signal.aborted && (translationManager.hasPendingTasks || translationManager.isTranslating));
+        return !signal.aborted;
+    }
+
     /**
      * Handle queue prompt command from ComfyGrid
      * @param batchCount - Number of batches to queue
@@ -193,7 +214,7 @@ export class ComfyUiBridge {
             signal = translationManager.cancellationSignal;
             isWaiting = translationManager.isTranslating || translationManager.hasPendingTasks;
             if (isWaiting) translationManager.incrementPendingQueue(batchCount);
-            if (!(await translationManager.waitForAllTranslations(signal)) || signal.aborted) return;
+            if (!(await this.#prepareGeneration(signal)) || signal.aborted) return;
             if (!appState.comfyUiState.available || app !== this.#app) return;
             await this.#app.queuePrompt(0, batchCount);
         } finally {
@@ -215,7 +236,7 @@ export class ComfyUiBridge {
             signal = translationManager.cancellationSignal;
             isWaiting = translationManager.isTranslating || translationManager.hasPendingTasks;
             if (isWaiting) translationManager.incrementPendingQueue(1);
-            if (!(await translationManager.waitForAllTranslations(signal)) || signal.aborted) return;
+            if (!(await this.#prepareGeneration(signal)) || signal.aborted) return;
             if (!appState.comfyUiState.available || app !== this.#app) return;
             const { nodeId } = payload;
             await nodeQueueManager.queueOutputNodes(this.#app, nodeId);

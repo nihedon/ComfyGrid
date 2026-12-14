@@ -2,7 +2,7 @@ import { SvelteSet } from 'svelte/reactivity';
 import { getWidgetComponentWithMeta } from '@/components/widgets/comfyui/registry/widget-registry';
 import { workflowManager } from '@/managers/workflow-manager';
 import type { ComfyApp, ComfyGroup, ComfyNode, ComfyWidget } from '@/types/comfy-model';
-import { COMFY_NODE_MODE, type ComfyNodeMode, type ImageInfo, type WidgetContext } from '@/types/model-shared';
+import { COMFY_NODE_MODE, type ComfyNodeMode, type ImageInfo, type TranslationProgress, type WidgetContext } from '@/types/model-shared';
 import { appState } from './app-state.svelte';
 
 function safeClone<T>(obj: T): T {
@@ -524,7 +524,7 @@ export class ComfyGridWidget<V = string, O = undefined> {
     #options: O = $state();
     #textarea: HTMLTextAreaElement | null = null;
     #isTranslating: boolean = $state(false);
-    translationPhase: 'waiting' | 'generating' = $state('waiting');
+    translationPhase: 'waiting' | TranslationProgress = $state('waiting');
     #translationFailed: boolean = $state(false);
     #isDirty: boolean = $state(false);
     triggerTranslation?: (text?: string) => Promise<void>;

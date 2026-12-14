@@ -1,5 +1,6 @@
 import { comfyGridApiClient } from '@/api/api-client';
 import { saveLayoutObject } from '@/services/gridstack-service';
+import { waitForOptionSave } from '@/services/options-service';
 import { getTextCategory } from '@/services/text-widget-service';
 import { notifyTranslationError } from '@/services/translation-error-service';
 import { translationManager } from '@/services/translation-service.svelte';
@@ -16,6 +17,10 @@ export function registerWorkflowTranslations() {
             getWidgetTranslation(widget).registerOrUnregisterPending(true);
         }
     }
+}
+
+export function translationModelOption() {
+    return appState.optionState.get('ComfyGrid.translation.engine') === 'llama.cpp' ? 'ComfyGrid.llama.model' : 'ComfyGrid.ollama.model';
 }
 
 export function getTranslateSeedMode(widget: ComfyGridWidget): 'fixed' | 'random' {
@@ -83,7 +88,7 @@ function createWidgetTranslation(widget: ComfyGridWidget) {
             widget.translationPhase = 'waiting';
             widget.isTranslating = true;
             widget.translationFailed = false;
-            const model = layout.getTranslateModel(widget.id) || appState.optionState.get('ComfyGrid.ollama.model');
+            const model = layout.getTranslateModel(widget.id) || appState.optionState.get(translationModelOption());
             const system = layout.getTranslateSystem(widget.id) || appState.optionState.get('ComfyGrid.ollama.system');
 
             if (!model) {
@@ -99,14 +104,17 @@ function createWidgetTranslation(widget: ComfyGridWidget) {
             const controller = new AbortController();
             translationControllers.add(controller);
             try {
+                const saving = waitForOptionSave();
+                if (saving) await saving;
+                if (controller.signal.aborted) return;
                 const res = await comfyGridApiClient.translate(
                     model,
                     text,
                     system,
                     controller.signal,
                     getTranslateSeedMode(widget),
-                    () => {
-                        if (currentReqId === translationRequestId) widget.translationPhase = 'generating';
+                    (phase) => {
+                        if (currentReqId === translationRequestId) widget.translationPhase = phase;
                     },
                     getTranslateThinking(widget),
                 );

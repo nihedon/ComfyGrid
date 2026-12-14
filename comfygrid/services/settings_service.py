@@ -21,11 +21,14 @@ def flatten_dict(d: dict, parent_key: str = '', sep: str = '.') -> dict:
     return dict(items)
 
 
+def load_saved_options() -> None:
+    if SETTINGS_PATH.is_file():
+        state.opts.data.update(flatten_dict(toml.load(SETTINGS_PATH)))
+
+
 def get_options_payload() -> dict:
     options = flatten_dict(toml.load(OPTIONS_PATH))
-    settings = flatten_dict(toml.load(SETTINGS_PATH)) if SETTINGS_PATH.exists() else {}
-    state.opts.data.update(settings)
-
+    load_saved_options()
     return {
         "opts": state.opts.data,
         "forms": options,

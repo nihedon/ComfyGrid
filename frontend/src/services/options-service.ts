@@ -5,6 +5,7 @@ import logger from '@/utils/logger';
 import { callOptionsChangedCallbacks } from './callback-service';
 
 let savePromise = Promise.resolve();
+let currentSave: Promise<void> | undefined;
 let pendingSaves: { resolve: () => void; reject: (error: unknown) => void }[] = [];
 
 export async function loadOpts() {
@@ -39,7 +40,7 @@ function saveOpts(): void {
     const opts = new Map(appState.optionState.opts);
 
     // Serialize batches so an older request cannot overwrite newer settings.
-    savePromise = savePromise.then(async () => {
+    const batch = savePromise.then(async () => {
         try {
             const res = await comfyGridApiClient.postOpts(opts);
             if (!res.ok) throw new Error(`Failed to save opts: ${res.status}`);
@@ -47,11 +48,21 @@ function saveOpts(): void {
             waiting.forEach(({ resolve }) => resolve());
         } catch (error) {
             waiting.forEach(({ reject }) => reject(error));
+            throw error;
         }
+    });
+    currentSave = batch;
+    savePromise = batch.catch(() => {}).finally(() => {
+        if (currentSave === batch) currentSave = undefined;
     });
 }
 
 const saveOptsDebounced = debounce(saveOpts, 1000);
+
+export function waitForOptionSave(): Promise<void> | undefined {
+    if (pendingSaves.length) saveOptsDebounced.flush();
+    return currentSave;
+}
 
 export function saveOptsWithCallback(callback?: () => void): Promise<void> {
     const promise = new Promise<void>((resolve, reject) => {

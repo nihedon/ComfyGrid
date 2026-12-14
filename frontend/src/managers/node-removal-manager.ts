@@ -18,6 +18,7 @@ class NodeRemovalManager {
             for (const id of widgetIds) {
                 delete layout.floatingWidgets[id];
                 if (layout.translateModels) delete layout.translateModels[id];
+                if (layout.llamaTranslateModels) delete layout.llamaTranslateModels[id];
                 if (layout.translateSystems) delete layout.translateSystems[id];
                 if (layout.translateSeedModes) delete layout.translateSeedModes[id];
                 if (layout.translateThinking) delete layout.translateThinking[id];

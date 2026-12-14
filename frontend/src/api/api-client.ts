@@ -1,7 +1,7 @@
 import type { Model } from '@/states/storage-state.svelte';
 import type { Job } from '@/types/job';
 import type { ExtensionManifest } from '@/types/manifest';
-import type { ImageInfo } from '@/types/model-shared';
+import type { ImageInfo, TranslationProgress } from '@/types/model-shared';
 import type { SetupConfig, WorkspaceInfo } from '@/types/setup';
 import type { Version } from '@/types/verion';
 import type { WorkflowListResponse } from '@/types/workflow';
@@ -20,7 +20,7 @@ type ApiResultJson<T = unknown> = ApiResult & {
 
 type TranslationResult = { ok?: boolean; translated_text?: string; detail?: unknown };
 
-async function fetchTranslationStream(options: RequestInit, onGenerationStarted: () => void): Promise<ApiResultJson<TranslationResult>> {
+async function fetchTranslationStream(options: RequestInit, onProgress: (phase: TranslationProgress) => void): Promise<ApiResultJson<TranslationResult>> {
     const response = await fetch('/comfygrid/api/llm/translate/stream', options);
     if (!response.ok) {
         return { ok: false, status: response.status, json: await response.json().catch(() => ({})) };
@@ -39,7 +39,7 @@ async function fetchTranslationStream(options: RequestInit, onGenerationStarted:
             for (const line of lines) {
                 if (!line.startsWith('data: ')) continue;
                 const event = JSON.parse(line.slice(6)) as TranslationResult & { type: string; status: number };
-                if (event.type === 'generating') onGenerationStarted();
+                if (event.type === 'loading' || event.type === 'processing' || event.type === 'thinking' || event.type === 'generating') onProgress(event.type);
                 if (event.type === 'result') {
                     const { status, translated_text, detail } = event;
                     return { ok: status === 200, status, json: { translated_text, detail } };
@@ -236,8 +236,8 @@ class ComfyGridApiClient {
         return await fetchApiJson('/comfygrid/api/update/check');
     }
 
-    async postDialogFile(title: string, filetypes: string[][], initialDir?: string): Promise<ApiResultJson<{ path: string }>> {
-        return await fetchApiJson('/comfygrid/api/dialog/file', {
+    async postDialogFile(title: string, filetypes: string[][], initialDir?: string, directory = false): Promise<ApiResultJson<{ path: string }>> {
+        return await fetchApiJson(directory ? '/comfygrid/api/dialog/directory' : '/comfygrid/api/dialog/file', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({ title, filetypes, initial_dir: initialDir || '' }),
@@ -425,8 +425,13 @@ class ComfyGridApiClient {
         return await fetchApiJson('/comfygrid/api/pages');
     }
 
-    async getLlmStatus(): Promise<ApiResultJson<{ available: boolean; models: string[]; model_sizes?: Record<string, number | null>; detail?: string }>> {
-        return await fetchApiJson('/comfygrid/api/llm/status', {}, true);
+    async getLlmStatus(engine?: 'ollama' | 'llama.cpp'): Promise<ApiResultJson<{ available: boolean; models: string[]; model_sizes?: Record<string, number | null>; detail?: string }>> {
+        const query = engine ? `?engine=${engine}` : '';
+        return await fetchApiJson(`/comfygrid/api/llm/status${query}`, {}, true);
+    }
+
+    async unloadTranslationModel(signal: AbortSignal) {
+        return fetchApiJson<{ detail?: string }>('/comfygrid/api/llm/llama/unload', { method: 'POST', signal }, true);
     }
 
     async translate(
@@ -435,7 +440,7 @@ class ComfyGridApiClient {
         system?: string,
         signal?: AbortSignal,
         seedMode?: 'fixed' | 'random',
-        onGenerationStarted?: () => void,
+        onProgress?: (phase: TranslationProgress) => void,
         think?: boolean,
     ): Promise<ApiResultJson<TranslationResult>> {
         const controller = new AbortController();
@@ -456,8 +461,8 @@ class ComfyGridApiClient {
                 body: JSON.stringify({ model, text, system, seed_mode: seedMode, think }),
                 signal: controller.signal,
             };
-            const request = onGenerationStarted
-                ? fetchTranslationStream(options, onGenerationStarted)
+            const request = onProgress
+                ? fetchTranslationStream(options, onProgress)
                 : fetchApiJson<TranslationResult>('/comfygrid/api/llm/translate', options, true);
             return await Promise.race([request, cancelled]);
         } finally {

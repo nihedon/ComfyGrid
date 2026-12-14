@@ -110,6 +110,28 @@ step = "1"
 type = "checkbox"
 default = true
 
+[ComfyGrid.translation.engine]
+type = "dropdown"
+choices = ["ollama", "llama.cpp"]
+default = "ollama"
+
+[ComfyGrid.llama.executable]
+type = "text"
+default = ""
+placeholder = "llama-server.exe"
+
+[ComfyGrid.llama.models_dir]
+type = "text"
+default = ""
+
+[ComfyGrid.llama.model]
+type = "text"
+default = ""
+
+[ComfyGrid.llama.unload_before_generation]
+type = "checkbox"
+default = false
+
 [ComfyGrid.ollama.url]
 type = "text"
 default = "http://localhost:11434"

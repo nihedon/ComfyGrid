@@ -92,11 +92,7 @@
     <span class="badge text-bg-primary ms-2 fs-7 d-inline-flex align-items-center gap-1">
       <Loader2 size={14} class="spin" />
       <span role="status">
-        {$t(
-          widget.translationPhase === 'generating'
-            ? 'widget.translate.generating'
-            : 'widget.translate.waiting',
-        )}
+        {$t(`widget.translate.${widget.translationPhase}`)}
       </span>
       <button
         type="button"

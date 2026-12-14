@@ -64,6 +64,11 @@ def pick_file(req: FileDialogRequest):
     return {"path": path}
 
 
+@router.post("/dialog/directory")
+def pick_directory(req: FileDialogRequest):
+    return {"path": open_dialog(lambda root: filedialog.askdirectory(parent=root, title=req.title, mustexist=True))}
+
+
 @router.get("/list")
 def list_files(dir_name: str, ext: str, refresh: bool = False, comfy_service: ComfyUIService = Depends(get_comfy_service)):
     dir_name = dir_name.strip()

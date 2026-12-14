@@ -24,6 +24,7 @@ class NodeDuplicationManager {
                 if (layout.jsonWidgetIds?.includes(widget.id)) layout.jsonWidgetIds.push(copiedId);
                 if (layout.promptEditorWidgetIds?.includes(widget.id)) layout.promptEditorWidgetIds.push(copiedId);
                 if (layout.translateModels?.[widget.id]) layout.translateModels[copiedId] = layout.translateModels[widget.id];
+                if (layout.llamaTranslateModels?.[widget.id]) layout.llamaTranslateModels[copiedId] = layout.llamaTranslateModels[widget.id];
                 if (layout.translateSystems?.[widget.id]) layout.translateSystems[copiedId] = layout.translateSystems[widget.id];
                 if (layout.translateSeedModes?.[widget.id]) layout.translateSeedModes[copiedId] = layout.translateSeedModes[widget.id];
                 const think = layout.translateThinking?.[widget.id];
