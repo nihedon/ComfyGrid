@@ -1,8 +1,10 @@
 import { SvelteSet } from 'svelte/reactivity';
+import { getExtensionModelSelection } from '@/components/widgets/comfyui/registry/extension-loader';
 import { getWidgetComponentWithMeta } from '@/components/widgets/comfyui/registry/widget-registry';
 import { workflowManager } from '@/managers/workflow-manager';
 import type { ComfyApp, ComfyGroup, ComfyNode, ComfyWidget } from '@/types/comfy-model';
 import { COMFY_NODE_MODE, type ComfyNodeMode, type ImageInfo, type TranslationProgress, type WidgetContext } from '@/types/model-shared';
+import { acceptsUnlistedValue, getComboModelDirInfo } from '@/utils/combo';
 import { appState } from './app-state.svelte';
 
 function safeClone<T>(obj: T): T {
@@ -198,6 +200,42 @@ export class ComfyGridNode {
     readonly #widgets: ComfyGridWidget[] = $state([]);
     readonly #groups: ComfyGridGroup[] = [];
     readonly #comfyGroups: ComfyGroup[] = [];
+
+    // Inactive tabs have no mounted forms. Validate their selections from the node data.
+    readonly selectionValidity = $derived.by(() => {
+        const validity: Record<string, boolean> = {};
+        if (this.isNote) return validity;
+        for (const widget of this.widgets) {
+            if (widget.input) continue;
+            const match = getWidgetComponentWithMeta(this, widget);
+            if (match?.customElement) {
+                const selection = getExtensionModelSelection(match.customElement, widget);
+                if (selection === undefined) continue;
+                const model = selection && appState.storageState.findModel('models', [selection.category], selection.path);
+                validity[widget.id] = !selection || Boolean(model && (!model.nsfw || appState.optionState.get('ComfyGrid.ui.show_nsfw')));
+            } else if (match?.component && (widget.type === 'combo' || widget.type === 'upload')) {
+                validity[widget.id] = this.#isValidSelection(widget);
+            }
+        }
+        return validity;
+    });
+
+    readonly invalidWidgetIds = $derived.by(() => {
+        if (this.mode !== COMFY_NODE_MODE.NORMAL) return [];
+        const validity = this.selectionValidity;
+        return Object.keys(validity).filter((id) => !validity[id]);
+    });
+
+    #isValidSelection(widget: ComfyGridWidget): boolean {
+        const value = String(widget.value);
+        const options = widget.options as { values?: (string | number)[]; fixed_values?: (string | number)[] } | undefined;
+        if (acceptsUnlistedValue(value, options?.fixed_values)) return true;
+        if (!options?.values?.some((item) => String(item) === value)) return false;
+        // Apply the modal's visibility filter to the selected item only.
+        if (widget.type !== 'combo' || appState.optionState.get('ComfyGrid.ui.show_nsfw')) return true;
+        const info = getComboModelDirInfo(widget.name, this.type);
+        return !info?.subdirs.length || !appState.storageState.findModel(info.dir, info.subdirs, value)?.nsfw;
+    }
 
     readonly isGroupVisible = $derived.by(() => {
         const layout = appState.workspaceState.layout;

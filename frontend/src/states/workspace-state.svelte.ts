@@ -437,7 +437,12 @@ class WorkspaceState {
         return this.#layout;
     }
     get errorWidgets(): ReadonlyMap<string, ReadonlySet<string>> {
-        return this.#errorWidgets;
+        const errors = new SvelteMap(this.#errorWidgets);
+        for (const node of this.#nodes.values()) {
+            if (!node.invalidWidgetIds.length) continue;
+            errors.set(node.id, new Set([...(errors.get(node.id) ?? []), ...node.invalidWidgetIds]));
+        }
+        return errors;
     }
 
     setGridStackBoard(key: string, gridStack: GridStack) {
@@ -481,11 +486,11 @@ class WorkspaceState {
     }
 
     hasErrorNode(nodeId: string) {
-        return this.#errorWidgets.has(nodeId);
+        return this.#errorWidgets.has(nodeId) || Boolean(this.#nodes.get(nodeId)?.invalidWidgetIds.length);
     }
 
     hasErrorWidget(nodeId: string, widgetId: string) {
-        return Boolean(this.#errorWidgets.get(nodeId)?.has(widgetId));
+        return Boolean(this.#errorWidgets.get(nodeId)?.has(widgetId) || this.#nodes.get(nodeId)?.invalidWidgetIds.includes(widgetId));
     }
 
     getLogicalNodes(groupId?: string): ComfyGridNode[] {

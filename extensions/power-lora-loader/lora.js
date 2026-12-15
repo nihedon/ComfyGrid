@@ -2,6 +2,11 @@ class PowerLoraItem extends (globalThis.ComfyGridWidget || HTMLElement) {
   static sortable = true;
   static sortHandle = ".comfygrid-lora-handle";
 
+  static getModelSelection(widget) {
+    const value = widget.value;
+    return value?.on ? { category: "loras", path: value.lora ?? "" } : null;
+  }
+
   onInit() {
     const toggle = this.querySelector('[data-role="toggle"]');
     const strength = this.querySelector('[data-role="strength"]');
@@ -57,20 +62,6 @@ class PowerLoraItem extends (globalThis.ComfyGridWidget || HTMLElement) {
     const widget = this.widget;
     if (!combo || !widget) return;
 
-    const value = widget.value ?? {};
-    const api = globalThis.api ?? globalThis.__COMFYGRID_WIDGETS__;
-    const liveLoras = api ? (api.getModels("loras") ?? []).map((m) => m.path) : [];
-
-    let isValidOverride;
-    if (!value.on) {
-      isValidOverride = true;
-    } else if (liveLoras.length === 0 || liveLoras.includes(value.lora ?? "")) {
-      isValidOverride = undefined;
-    } else {
-      isValidOverride = false;
-    }
-
-    combo.isValidOverride = isValidOverride;
     combo.widget = {
       id: widget.id || `lora_${this.node?.id}_${widget.index}`,
       name: widget.name,
