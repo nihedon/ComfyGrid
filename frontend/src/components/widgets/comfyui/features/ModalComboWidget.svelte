@@ -60,10 +60,6 @@
     return storageState.findModel(modelDir, modelSubdirs, String(widget.value));
   });
 
-  const hasDescription = $derived(
-    Boolean(currentModel?.has_description || currentModel?.description),
-  );
-
   async function handleDescriptionClick(e: MouseEvent) {
     e.preventDefault();
     e.stopPropagation();
@@ -108,7 +104,7 @@
       {isValidOverride}
       {handleInput}
     />
-    {#if hasDescription}
+    {#if modelDir === 'models' && currentModel}
       <!-- svelte-ignore a11y_invalid_attribute -->
       <a
         href="#"

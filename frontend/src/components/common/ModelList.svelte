@@ -46,7 +46,7 @@
     dir: ModelTypes;
     subdirs: ReadonlyArray<string>;
     valueSet?: ReadonlySet<string>;
-    action?: ((model: Model) => void) | null;
+    action?: ((model: Model, models: readonly Model[]) => void) | null;
     focusSelectedModel?: boolean;
   } = $props();
 
@@ -333,9 +333,9 @@
     }
   }
 
-  function apply(model: Model) {
+  function apply(model: Model, models: readonly Model[]) {
     if (action) {
-      action(model);
+      action(model, models);
     } else if (modalState.modelDir && modalState.handleSelect) {
       const handleSelect = modalState.handleSelect;
       modalState.clearModelDir();
@@ -566,7 +566,7 @@
               href="#"
               onclick={(e) => {
                 e.preventDefault();
-                apply(model);
+                apply(model, filteredModelList);
               }}
             >
               {#if dir === 'images' || dir === 'videos'}
@@ -578,7 +578,13 @@
                   <Trash2 size={16} />
                 </button>
               {/if}
-              <ModelInfoWrapper {model} {subdirs} showMenuIcons={dir === 'models'}>
+              <ModelInfoWrapper
+                {model}
+                {subdirs}
+                models={filteredModelList}
+                onSelect={action ? undefined : (selected) => apply(selected, filteredModelList)}
+                showMenuIcons={dir === 'models'}
+              >
                 <Thumbnail {model} type={dir} />
               </ModelInfoWrapper>
             </a>

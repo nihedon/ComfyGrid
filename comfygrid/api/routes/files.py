@@ -95,21 +95,22 @@ def get_model_info(path: str, comfy_service: ComfyUIService = Depends(get_comfy_
     comfyui_path = Path(comfy_service.comfyui_path)
     try:
         full_path = file_service.resolve_model_info_path(comfyui_path, path)
-        description_path = resolve_within(full_path.parent, full_path.with_suffix(".description.txt"))
+        description_path = file_service.resolve_description_path(full_path)
         civitai_meta_path = resolve_within(full_path.parent, full_path.with_suffix(".civitai.info"))
     except ValueError:
         return JSONResponse({"error": "Invalid path"}, status_code=400)
 
     info = {}
 
-    if description_path.exists():
+    if description_path.is_file():
         info["description"] = file_service._read_file(description_path)
+        info["descriptionFormat"] = description_path.suffix[1:]
 
     db_key = str(Path("models") / Path(path).relative_to("models")) if path.startswith("models/") else path
     db_meta = model_repository.get_model_meta(db_key)
 
     if db_meta is not None:
-        info["url"] = db_meta.url
+        info["url"] = file_service.normalize_model_url(db_meta.url)
         info["nsfw"] = db_meta.nsfw
         info["rate"] = db_meta.rate
         info["favorite"] = db_meta.favorite
@@ -125,7 +126,7 @@ def get_model_info(path: str, comfy_service: ComfyUIService = Depends(get_comfy_
                 if id is not None and model_id is not None and "downloadUrl" in metadata_dict:
                     download_url = metadata_dict["downloadUrl"]
                     parts = urlsplit(download_url)
-                    site_url = urlunsplit((parts.scheme, parts.netloc, "/", "", ""))
+                    site_url = urlunsplit((parts.scheme, parts.netloc, "", "", ""))
                     info["url"] = f"{site_url}/models/{model_id}/?modelVersionId={id}"
 
                 info["nsfw"] = bool(metadata_dict.get("model", {}).get("nsfw", False))
@@ -161,14 +162,12 @@ async def save_model_info(request: Request, path: str, comfy_service: ComfyUISer
 
 
 def _save_model_info(comfyui_path: Path, full_path: Path, path: str, data: dict):
-    description_path = full_path.with_suffix(".description.txt")
-
     db_key = str(Path("models") / Path(path).relative_to("models")) if path.startswith("models/") else path
 
     try:
         try:
             if "description" in data:
-                description_path = resolve_within(full_path.parent, description_path)
+                description_path = file_service.resolve_description_path(full_path)
             if data.get("previewUrl"):
                 preview_path = resolve_within(full_path.parent, full_path.with_suffix(".preview.png"))
         except ValueError:
@@ -179,7 +178,7 @@ def _save_model_info(comfyui_path: Path, full_path: Path, path: str, data: dict)
 
         upsert_kwargs: dict = {}
         if "url" in data:
-            upsert_kwargs["url"] = data["url"]
+            upsert_kwargs["url"] = file_service.normalize_model_url(data["url"])
         if "nsfw" in data:
             upsert_kwargs["nsfw"] = bool(data["nsfw"])
         if "rate" in data:
@@ -338,6 +337,16 @@ def _expand_huggingface_gallery(text: str, widget_data: list, resolve_link) -> s
     return re.sub(r'<Gallery\s*/?>', gallery_html, text)
 
 
+def _civitai_get(client: httpx.Client, endpoint: str) -> dict:
+    try:
+        response = client.get(endpoint)
+    except httpx.TimeoutException as exc:
+        logging.warning("fetch_info: %s on %s, retrying once", type(exc).__name__, urlsplit(endpoint).path)
+        response = client.get(endpoint, timeout=httpx.Timeout(15.0, read=30.0))
+    response.raise_for_status()
+    return response.json()
+
+
 @router.post("/fetch_info")
 def fetch_info(request: FetchInfoRequest):
     url = request.url
@@ -349,37 +358,40 @@ def fetch_info(request: FetchInfoRequest):
             model_id_match = re.search(r'/models/(\d+)', url)
             version_match = re.search(r'modelVersionId=(\d+)', url)
 
-            with httpx.Client(follow_redirects=True, timeout=15.0, headers=headers) as client:
-                description = None
-                if model_id_match:
-                    model_id = model_id_match.group(1)
-                    try:
-                        resp = client.get(f"https://{domain}/api/v1/models/{model_id}")
-                        if resp.status_code == 200:
-                            description = resp.json().get("description", None)
-                    except Exception as e:
-                        logger.warning("Failed to fetch Civitai model info: %s", e)
+            if not model_id_match and not version_match:
+                return JSONResponse({"error": "Could not parse Model ID or Version ID from Civitai URL."}, status_code=400)
 
+            with httpx.Client(follow_redirects=True, timeout=15.0, headers=headers) as client:
+                base = f"https://{domain}/api/v1"
+                model_json = {}
+                if model_id_match:
+                    try:
+                        model_json = _civitai_get(client, f"{base}/models/{model_id_match.group(1)}")
+                    except (httpx.HTTPError, ValueError) as exc:
+                        if not version_match:
+                            raise
+                        logging.warning("fetch_info: Civitai model %s unavailable (%s)", model_id_match.group(1), type(exc).__name__)
+
+                versions = model_json.get("modelVersions") or []
                 if version_match:
                     version_id = version_match.group(1)
-                    resp = client.get(f"https://{domain}/api/v1/model-versions/{version_id}")
-                    resp.raise_for_status()
-                    result = resp.json()
-                    result["description"] = description
-                    return result
-                elif model_id_match:
-                    model_id = model_id_match.group(1)
-                    resp = client.get(f"https://{domain}/api/v1/models/{model_id}")
-                    resp.raise_for_status()
-                    model_json = resp.json()
-                    versions = model_json.get("modelVersions", [])
-                    if versions:
-                        result = versions[0]
-                        result["description"] = model_json.get("description", None)
-                        return result
-                    return JSONResponse({"error": "No model versions found in Civitai model info."}, status_code=404)
+                    try:
+                        result = _civitai_get(client, f"{base}/model-versions/{version_id}")
+                    except httpx.TimeoutException:
+                        # The model endpoint may contain a summary of this exact version.
+                        summary = next((v for v in versions if str(v.get("id")) == version_id), None)
+                        if not summary:
+                            raise
+                        logging.warning("fetch_info: using Civitai summary for version %s", version_id)
+                        result = dict(summary)
+                elif versions:
+                    result = dict(versions[0])
                 else:
-                    return JSONResponse({"error": "Could not parse Model ID or Version ID from Civitai URL."}, status_code=400)
+                    return JSONResponse({"error": "No model versions found in Civitai model info."}, status_code=404)
+                if model_json:
+                    result.setdefault("model", {"nsfw": model_json.get("nsfw", False)})
+                    result["description"] = model_json.get("description") or result.get("description")
+                return result
 
         elif "huggingface" in domain:
             match = re.search(r'huggingface\.co/([^/]+)/([^/]+)', url)
@@ -424,6 +436,9 @@ def fetch_info(request: FetchInfoRequest):
             }
         else:
             return JSONResponse({"error": "Unsupported URL domain."}, status_code=400)
+    except httpx.TimeoutException as exc:
+        logging.warning("fetch_info: %s on %s", type(exc).__name__, urlsplit(url).hostname)
+        return JSONResponse({"error": "Model information request timed out. Please retry."}, status_code=504)
     except Exception as e:
-        logger.error("Failed to fetch info for %s: %s", request.url, e)
+        logging.error("fetch_info failed: %s", type(e).__name__)
         return JSONResponse({"error": str(e)}, status_code=500)

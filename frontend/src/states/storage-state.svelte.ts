@@ -12,6 +12,7 @@ export class Model {
     category: string = '';
     extension: string = '';
     description?: string = $state('');
+    descriptionFormat?: 'html' | 'md' | 'txt';
     has_description: boolean = $state(false);
     retrieved: boolean = false;
     preview?: string = '';

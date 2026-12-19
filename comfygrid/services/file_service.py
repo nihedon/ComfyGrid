@@ -2,6 +2,7 @@ import base64
 import io
 import logging
 import os
+import re
 import tempfile
 import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
@@ -93,6 +94,24 @@ def _get_models(comfyui_path: Path, dir_name: str, extensions: list[str]) -> lis
     return model_info_list
 
 
+DESCRIPTION_SUFFIXES = (".description.html", ".description.md", ".description.txt")
+
+
+def normalize_model_url(url: str | None) -> str | None:
+    if not url:
+        return url
+    return re.sub(r"^(https?://(?:[\w-]+\.)*civitai\.(?:com|red|green))/{2,}(?=models/)", r"\1/", url, flags=re.I)
+
+
+def resolve_description_path(model: Path) -> Path:
+    """Use the highest-priority existing description, or the legacy TXT path for a new file."""
+    for suffix in DESCRIPTION_SUFFIXES[:-1]:
+        candidate = resolve_within(model.parent, model.with_suffix(suffix))
+        if candidate.is_file():
+            return candidate
+    return resolve_within(model.parent, model.with_suffix(DESCRIPTION_SUFFIXES[-1]))
+
+
 def _make_model_info(root: str, filename: str, dir_name: str, sub_dir: str, model_path: Path, all_db_metas: dict) -> dict:
     model_info = {}
     rel_dir = os.path.relpath(root, model_path)
@@ -132,15 +151,14 @@ def _make_model_info(root: str, filename: str, dir_name: str, sub_dir: str, mode
         if "preview" in model_info:
             break
 
-    description_path = Path(root, name_without_ext + ".description.txt")
     model_info["description"] = None
-    model_info["has_description"] = description_path.exists()
+    model_info["has_description"] = any(full_path.with_suffix(suffix).is_file() for suffix in DESCRIPTION_SUFFIXES)
 
     model_info["metadata"] = {}
 
     db_meta = all_db_metas.get(model_info["full_path"])
     if db_meta is not None:
-        model_info["url"] = db_meta.url
+        model_info["url"] = normalize_model_url(db_meta.url)
         model_info["nsfw"] = db_meta.nsfw
         model_info["rate"] = db_meta.rate
         model_info["favorite"] = db_meta.favorite
@@ -162,7 +180,7 @@ def _make_model_info(root: str, filename: str, dir_name: str, sub_dir: str, mode
                     if id is not None and model_id is not None and "downloadUrl" in civitai_info:
                         download_url = civitai_info["downloadUrl"]
                         parts = urlsplit(download_url)
-                        site_url = urlunsplit((parts.scheme, parts.netloc, "/", "", ""))
+                        site_url = urlunsplit((parts.scheme, parts.netloc, "", "", ""))
                         url = f"{site_url}/models/{model_id}/?modelVersionId={id}"
 
                     nsfw = bool(civitai_info.get("model", {}).get("nsfw", False))

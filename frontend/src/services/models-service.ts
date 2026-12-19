@@ -50,6 +50,7 @@ async function requestModelDetails(model: Model): Promise<void> {
     }
 
     if (data.description !== undefined) model.description = data.description;
+    if (data.descriptionFormat !== undefined) model.descriptionFormat = data.descriptionFormat;
     if (data.url !== undefined) model.url = data.url;
     if (data.nsfw !== undefined) model.nsfw = data.nsfw;
     if (data.rate !== undefined) model.rate = data.rate;

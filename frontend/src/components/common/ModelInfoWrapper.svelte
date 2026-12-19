@@ -8,11 +8,15 @@
 
   let {
     model,
+    models,
+    onSelect,
     subdirs,
     showMenuIcons = true,
     children,
   }: {
     model: Model;
+    models?: readonly Model[];
+    onSelect?: (model: Model) => void;
     subdirs?: ReadonlyArray<string>;
     showMenuIcons?: boolean;
     children: Snippet;
@@ -39,13 +43,14 @@
     return words;
   });
 
-  async function showDescription(e: MouseEvent) {
+  async function showDescription(e: MouseEvent, list?: readonly Model[]) {
     e.preventDefault();
     e.stopPropagation();
     const target = model;
     await fetchDetails();
     if (model !== target) return;
-    appState.descriptionModalState.show(target, subdirs ?? []);
+    if (list) appState.descriptionModalState.show(target, subdirs ?? [], list, onSelect);
+    else appState.descriptionModalState.show(target, subdirs ?? []);
   }
 
   function fetchDetails() {
@@ -93,7 +98,7 @@
   {#if showMenuIcons}
     <div class="d-flex px-1 menu-icon align-items-center gap-1">
       <!-- svelte-ignore a11y_invalid_attribute -->
-      <a href="#" aria-label="Show description" onclick={showDescription}>
+      <a href="#" aria-label="Show description" onclick={(e) => showDescription(e, models)}>
         <Info size={16} class="text-white" />
       </a>
       {#if model.url}

@@ -1,6 +1,7 @@
 <script lang="ts">
   import { onDestroy, untrack } from 'svelte';
   import {
+    Check,
     ChevronLeft,
     ChevronRight,
     Heart,
@@ -8,6 +9,7 @@
     Pencil,
     Plus,
     RotateCw,
+    Save,
     Star,
     X,
   } from '@lucide/svelte';
@@ -16,6 +18,7 @@
   import beautify from 'js-beautify';
   import { marked } from 'marked';
   import { comfyGridApiClient } from '@/api/api-client';
+  import { fetchModelDetails } from '@/services/models-service';
   import { appState } from '@/states/app-state.svelte';
   import NoPreview from '../common/NoPreview.svelte';
 
@@ -23,6 +26,8 @@
   let bsModal = $state<Modal | null>(null);
   let isFetching = $state(false);
   let isSaving = $state(false);
+  let saved = $state(false);
+  let isNavigating = $state(false);
   let destroyed = false;
 
   onDestroy(() => {
@@ -32,6 +37,8 @@
   const descriptionState = appState.descriptionModalState;
   const model = $derived(descriptionState.model);
   const subdirs = $derived(descriptionState.subdirs);
+  const models = $derived(descriptionState.models);
+  const modelIndex = $derived(model ? models.indexOf(model) : -1);
 
   let tempPreviewUrl = $state<string | undefined>();
   let tempDescription = $state('');
@@ -84,6 +91,8 @@
     untrack(() => {
       isFetching = false;
       isSaving = false;
+      saved = false;
+      isNavigating = false;
       if (model) {
         tempPreviewUrl = undefined;
         tempDescription = model.description ?? '';
@@ -110,6 +119,80 @@
     descriptionState.close();
   }
 
+  function hasChanges() {
+    return (
+      model &&
+      (tempPreviewUrl !== undefined ||
+        tempDescription !== (model.description ?? '') ||
+        tempUrl !== model.url ||
+        tempNsfw !== (model.nsfw ?? false) ||
+        tempRate !== model.rate ||
+        tempFavorite !== (model.favorite ?? false) ||
+        JSON.stringify(tempTrainedWords) !== JSON.stringify(model.trainedWords ?? []))
+    );
+  }
+
+  const saveState = $derived(
+    isSaving ? 'saving' : hasChanges() ? 'dirty' : saved ? 'saved' : 'clean',
+  );
+
+  $effect(() => {
+    if (!saved) return;
+    if (saveState === 'dirty') {
+      saved = false;
+      return;
+    }
+    const timer = setTimeout(() => (saved = false), 1800);
+    return () => clearTimeout(timer);
+  });
+
+  $effect(() => {
+    if (!model) return;
+    function handleShortcut(event: KeyboardEvent) {
+      if (
+        !(event.ctrlKey || event.metaKey) ||
+        event.altKey ||
+        event.shiftKey ||
+        event.key.toLowerCase() !== 's'
+      )
+        return;
+      event.preventDefault();
+      event.stopPropagation();
+      if (!event.repeat && !event.isComposing && saveState === 'dirty') void handleSave();
+    }
+    // Capture before the global gallery shortcut, including when focus is in the editor.
+    window.addEventListener('keydown', handleShortcut, true);
+    return () => window.removeEventListener('keydown', handleShortcut, true);
+  });
+
+  function selectModel() {
+    const select = descriptionState.onSelect;
+    if (!model || !select || isSaving || isFetching || isNavigating) return;
+    if (hasChanges() && !confirm('Discard unsaved changes and select this model?')) return;
+    const selected = model;
+    handleClose();
+    select(selected);
+  }
+
+  async function moveModel(direction: number) {
+    const target = models[modelIndex + direction];
+    if (!target || isFetching || isSaving || isNavigating) return;
+    if (hasChanges() && !confirm('Discard unsaved changes and switch models?')) return;
+    const session = descriptionState.sessionId;
+    isNavigating = true;
+    try {
+      await fetchModelDetails(target);
+      if (!isCurrentSession(session)) return;
+      if (!target.retrieved) {
+        alert('Failed to load model info.');
+        return;
+      }
+      descriptionState.show(target, subdirs, models, descriptionState.onSelect);
+    } finally {
+      if (isCurrentSession(session)) isNavigating = false;
+    }
+  }
+
   function cleanHtml(html: string): string {
     return html
       .replace(/<p>\s*(<br\s*\/?>|&nbsp;|\s)*<\/p>/gi, '')
@@ -134,7 +217,9 @@
       /<\/?(p|div|br|h[1-6]|ul|ol|li|table|tr|td|blockquote|section|article|span|a|b|strong|i|em)\b/i.test(
         text,
       );
-    const html = hasHtmlTags ? text : (marked.parse(text) as string);
+    const format = model?.descriptionFormat;
+    const html =
+      format === 'html' || (format !== 'md' && hasHtmlTags) ? text : (marked.parse(text) as string);
     return DOMPurify.sanitize(html) as string;
   }
 
@@ -183,12 +268,18 @@
     tempTrainedWords = Array.from(mergedWords);
   }
 
+  function promptModelUrl(current = '') {
+    return prompt('Enter Model URL:', current)
+      ?.trim()
+      .replace(/^(https?:\/\/(?:[\w-]+\.)*civitai\.(?:com|red|green))\/{2,}(?=models\/)/i, '$1/');
+  }
+
   async function handleFetch() {
     if (!model || isFetching || isSaving) return;
     const sessionId = descriptionState.sessionId;
-    let urlToFetch = tempUrl;
+    let urlToFetch = tempUrl?.trim();
     if (!urlToFetch) {
-      const prompted = prompt('Enter Model URL:');
+      const prompted = promptModelUrl();
       if (!prompted) return;
       urlToFetch = prompted;
       tempUrl = urlToFetch;
@@ -198,27 +289,33 @@
     try {
       const res = await comfyGridApiClient.postFetchInfo(urlToFetch);
       if (!isCurrentSession(sessionId)) return;
-      if (!res.ok) throw new Error('Failed to fetch from backend');
+      if (!res.ok) {
+        const detail = res.json?.error ?? res.json?.detail;
+        const reason = Array.isArray(detail) ? detail.map((item) => item.msg).join(', ') : detail;
+        throw new Error(`HTTP ${res.status}${reason ? '\n' + reason : ''}`);
+      }
       applyFetchedData(res.json);
     } catch (e) {
+      if (!isCurrentSession(sessionId)) return;
       console.error(e);
-      if (isCurrentSession(sessionId)) alert('Failed to fetch model info.');
+      alert(`Failed to fetch model info.\n\n${e instanceof Error ? e.message : String(e)}`);
     } finally {
       if (isCurrentSession(sessionId)) isFetching = false;
     }
   }
 
   function handleEditUrl() {
-    const url = prompt('Enter Model URL:', tempUrl || '');
+    const url = promptModelUrl(tempUrl);
     if (url) {
       tempUrl = url;
     }
   }
 
   async function handleSave() {
-    if (!model || isSaving || isFetching) return;
+    if (!model || isSaving || isFetching || isNavigating) return;
     const sessionId = descriptionState.sessionId;
     const targetModel = model;
+    saved = false;
     isSaving = true;
     try {
       const payload = {
@@ -252,7 +349,10 @@
       targetModel.favorite = payload.favorite;
       targetModel.trainedWords = [...payload.trainedWords];
       targetModel.modified = Date.now();
-      if (isCurrentSession(sessionId)) handleClose();
+      if (isCurrentSession(sessionId)) {
+        if (tempPreviewUrl === payload.previewUrl) tempPreviewUrl = undefined;
+        saved = true;
+      }
     } catch (e) {
       console.error(e);
       if (isCurrentSession(sessionId)) alert(e);
@@ -275,16 +375,40 @@
 </script>
 
 <div class="modal" tabindex="-1" aria-hidden="true" bind:this={modalElement}>
-  <div class="modal-dialog modal-xl modal-dialog-centered modal-dialog-scrollable">
-    <div class="modal-content">
+  <div
+    class="modal-dialog modal-xl modal-dialog-centered modal-dialog-scrollable"
+    class:browsing={modelIndex >= 0}
+  >
+    {#if modelIndex >= 0}
+      <button
+        type="button"
+        class="btn btn-light model-nav previous"
+        aria-label="Previous model"
+        disabled={modelIndex === 0 || isFetching || isSaving || isNavigating}
+        onclick={() => moveModel(-1)}
+      >
+        <ChevronLeft size={26} />
+      </button>
+      <button
+        type="button"
+        class="btn btn-light model-nav next"
+        aria-label="Next model"
+        disabled={modelIndex === models.length - 1 || isFetching || isSaving || isNavigating}
+        onclick={() => moveModel(1)}
+      >
+        <ChevronRight size={26} />
+      </button>
+    {/if}
+    <div class="modal-content" inert={isNavigating}>
       {#if model}
-        <div class="modal-header">
-          <h5 class="modal-title d-flex align-items-center gap-2">
-            <!-- svelte-ignore a11y_click_events_have_key_events -->
-            <!-- svelte-ignore a11y_no_static_element_interactions -->
-            <span
-              class="d-flex"
-              style="cursor: pointer;"
+        <div class="modal-header gap-2">
+          <h5 class="modal-title d-flex align-items-center gap-2" style="min-width: 0;">
+            <button
+              type="button"
+              class="btn p-0 border-0 d-flex"
+              title={tempFavorite ? 'Remove from favorites' : 'Add to favorites'}
+              aria-label="Favorite"
+              aria-pressed={tempFavorite}
               onclick={() => (tempFavorite = !tempFavorite)}
             >
               {#if tempFavorite}
@@ -292,15 +416,78 @@
               {:else}
                 <Heart size={18} />
               {/if}
-            </span>
-            {model.name}
+            </button>
+            <span class="text-truncate" title={model.name}>{model.name}</span>
             {#if tempUrl}
-              <a href={tempUrl} target="_blank" style="cursor: pointer;">
+              <a
+                href={tempUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                title="Open model URL"
+                aria-label="Open model URL"
+              >
                 <Link size={14} />
               </a>
             {/if}
           </h5>
-          <button type="button" class="btn-close" aria-label="Close" onclick={handleClose}></button>
+          <div class="ms-auto d-flex align-items-center gap-1 flex-shrink-0 pe-2 border-end">
+            <button
+              type="button"
+              class="btn btn-sm btn-icon btn-outline-secondary"
+              title="Fetch Info"
+              aria-label="Fetch Info"
+              onclick={handleFetch}
+              disabled={isFetching || isSaving}
+            >
+              {#if isFetching}
+                <span class="spinner-border spinner-border-sm" aria-hidden="true"></span>
+                <span class="visually-hidden" role="status">Loading...</span>
+              {:else}
+                <RotateCw size={16} />
+              {/if}
+            </button>
+            <button
+              type="button"
+              class="btn btn-sm btn-icon btn-outline-secondary"
+              title="Edit URL"
+              aria-label="Edit URL"
+              onclick={handleEditUrl}
+              disabled={isFetching || isSaving}
+            >
+              <Pencil size={16} />
+            </button>
+            <span title="Save model info (Ctrl+S)" class="d-flex">
+              <button
+                type="button"
+                class="btn btn-sm btn-icon"
+                class:btn-primary={saveState === 'dirty' || isSaving}
+                class:btn-outline-secondary={saveState === 'clean'}
+                class:btn-success={saveState === 'saved'}
+                aria-label="Save model info"
+                aria-keyshortcuts="Control+S Meta+S"
+                onclick={handleSave}
+                disabled={saveState !== 'dirty' || isFetching || isNavigating}
+              >
+                {#if isSaving}
+                  <span class="spinner-border spinner-border-sm" aria-hidden="true"></span>
+                {:else if saveState === 'saved'}
+                  <Check size={16} />
+                {:else}
+                  <Save size={16} />
+                {/if}
+              </button>
+            </span>
+            <span class="visually-hidden" role="status"
+              >{isSaving ? 'Saving...' : saveState === 'saved' ? 'Saved' : ''}</span
+            >
+          </div>
+          <button
+            type="button"
+            class="btn-close ms-0"
+            title="Close"
+            aria-label="Close"
+            onclick={handleClose}
+          ></button>
         </div>
         <div class="modal-body">
           <div class="d-flex gap-3">
@@ -353,10 +540,12 @@
                     rows="10"
                     bind:value={tempDescription}></textarea>
                 {:else}
-                  <div class="form-control flex-grow-1 mb-0">
-                    <!-- eslint-disable-next-line svelte/no-at-html-tags -->
-                    {@html renderDescription(tempDescription)}
-                  </div>
+                  {#key model}
+                    <div class="form-control flex-grow-1 mb-0">
+                      <!-- eslint-disable-next-line svelte/no-at-html-tags -->
+                      {@html renderDescription(tempDescription)}
+                    </div>
+                  {/key}
                 {/if}
               </div>
               {#if !['checkpoints', 'unet', 'diffusion_models'].some((o) => subdirs.includes(o))}
@@ -468,52 +657,49 @@
             </div>
           </div>
         </div>
-        <div class="modal-footer justify-content-start">
-          <div class="flex flex-row flex-grow-1 d-flex gap-2">
+        {#if descriptionState.onSelect}
+          <div class="modal-footer">
             <button
               type="button"
-              class="btn btn-secondary d-flex align-items-center gap-1"
-              onclick={handleFetch}
-              disabled={isFetching || isSaving}
+              class="btn btn-primary"
+              onclick={selectModel}
+              disabled={isSaving || isFetching || isNavigating}
             >
-              {#if isFetching}
-                <span class="spinner-border spinner-border-sm" aria-hidden="true"></span>
-                <span class="visually-hidden" role="status">Loading...</span>
-              {:else}
-                <RotateCw size={16} />Fetch Info
-              {/if}
+              Select Model
             </button>
-            {#if tempUrl}
-              <button
-                type="button"
-                class="btn btn-outline-secondary d-flex align-items-center gap-1"
-                onclick={handleEditUrl}
-                disabled={isFetching || isSaving}
-              >
-                <Link size={16} />Edit URL
-              </button>
-            {/if}
           </div>
-          <button
-            type="button"
-            class="btn btn-primary"
-            onclick={handleSave}
-            disabled={isSaving || isFetching}
-          >
-            {#if isSaving}
-              <span class="spinner-border spinner-border-sm" aria-hidden="true"></span>
-              <span class="visually-hidden" role="status">Saving...</span>
-            {:else}
-              Save
-            {/if}
-          </button>
-        </div>
+        {/if}
       {/if}
     </div>
   </div>
 </div>
 
 <style lang="scss">
+  .browsing {
+    width: calc(100% - 100px);
+    margin-inline: auto;
+  }
+  .model-nav {
+    position: absolute;
+    top: 50%;
+    transform: translateY(-50%);
+    display: grid;
+    place-items: center;
+    padding: 0;
+    width: 38px;
+    height: 48px;
+    /* Keep disabled arrows from passing clicks through to the modal backdrop. */
+    &,
+    &:disabled {
+      pointer-events: auto;
+    }
+    &.previous {
+      right: calc(100% + 6px);
+    }
+    &.next {
+      left: calc(100% + 6px);
+    }
+  }
   .description {
     min-width: 0;
     > div {

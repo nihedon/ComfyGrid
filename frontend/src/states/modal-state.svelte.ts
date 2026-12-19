@@ -147,6 +147,8 @@ class InpaintModalState {
 
 class DescriptionModalState {
     #model = $state<Model | null>(null);
+    #models = $state.raw<readonly Model[]>([]);
+    #onSelect = $state<((model: Model) => void) | undefined>();
     #subdirs = $state<ReadonlyArray<string>>([]);
     #sessionId = $state(0);
 
@@ -161,15 +163,27 @@ class DescriptionModalState {
         return this.#subdirs;
     }
 
-    show(model: Model, subdirs: ReadonlyArray<string>) {
+    get models() {
+        return this.#models;
+    }
+
+    get onSelect() {
+        return this.#onSelect;
+    }
+
+    show(model: Model, subdirs: ReadonlyArray<string>, models: readonly Model[] = [], onSelect?: (model: Model) => void) {
         this.#sessionId++;
         this.#model = model;
+        this.#models = models;
+        this.#onSelect = onSelect;
         this.#subdirs = subdirs;
     }
 
     close() {
         this.#sessionId++;
         this.#model = null;
+        this.#models = [];
+        this.#onSelect = undefined;
     }
 }
 
