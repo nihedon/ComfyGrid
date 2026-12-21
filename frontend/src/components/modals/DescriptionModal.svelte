@@ -2,8 +2,10 @@
   import { onDestroy, untrack } from 'svelte';
   import {
     Check,
+    ChevronDown,
     ChevronLeft,
     ChevronRight,
+    Globe,
     Heart,
     Link,
     Pencil,
@@ -11,8 +13,10 @@
     RotateCw,
     Save,
     Star,
+    Trash2,
     X,
   } from '@lucide/svelte';
+  import { DropdownMenu } from 'bits-ui';
   import { Modal } from 'bootstrap';
   import DOMPurify from 'dompurify';
   import beautify from 'js-beautify';
@@ -25,6 +29,7 @@
 
   let modalElement = $state<HTMLDivElement>();
   let bsModal = $state<Modal | null>(null);
+  let fetchedUnsaved = $state(false);
   let isFetching = $state(false);
   let isSaving = $state(false);
   let saved = $state(false);
@@ -90,6 +95,7 @@
     // Only a new editing session should reset the form, not model cache updates.
     void descriptionState.sessionId;
     untrack(() => {
+      fetchedUnsaved = false;
       isFetching = false;
       isSaving = false;
       saved = false;
@@ -97,7 +103,7 @@
       if (model) {
         tempPreviewUrl = undefined;
         tempDescription = model.description ?? '';
-        tempUrl = model.url;
+        tempUrl = model.url || undefined;
         tempNsfw = model.nsfw ?? false;
         tempRate = model.rate;
         tempFavorite = model.favorite ?? false;
@@ -123,9 +129,10 @@
   function hasChanges() {
     return (
       model &&
-      (tempPreviewUrl !== undefined ||
+      (fetchedUnsaved ||
+        tempPreviewUrl !== undefined ||
         tempDescription !== (model.description ?? '') ||
-        tempUrl !== model.url ||
+        tempUrl !== (model.url || undefined) ||
         tempNsfw !== (model.nsfw ?? false) ||
         tempRate !== model.rate ||
         tempFavorite !== (model.favorite ?? false) ||
@@ -280,13 +287,8 @@
   async function handleFetch() {
     if (!model || isFetching || isSaving) return;
     const sessionId = descriptionState.sessionId;
-    let urlToFetch = tempUrl?.trim();
-    if (!urlToFetch) {
-      const prompted = promptModelUrl();
-      if (!prompted) return;
-      urlToFetch = prompted;
-      tempUrl = urlToFetch;
-    }
+    const urlToFetch = tempUrl?.trim();
+    if (!urlToFetch) return;
 
     isFetching = true;
     try {
@@ -298,6 +300,7 @@
         throw new Error(`HTTP ${res.status}${reason ? '\n' + reason : ''}`);
       }
       applyFetchedData(res.json);
+      fetchedUnsaved = true;
     } catch (e) {
       if (!isCurrentSession(sessionId)) return;
       console.error(e);
@@ -307,11 +310,31 @@
     }
   }
 
+  function siteName(url: string) {
+    try {
+      const host = new URL(url).hostname.replace(/^www[.]/, '');
+      if (host === 'civitai.com') return 'Civitai';
+      if (host === 'civitai.red') return 'Civitai.red';
+      if (host === 'huggingface.co') return 'Hugging Face';
+      return host || 'Model URL';
+    } catch {
+      return 'Model URL';
+    }
+  }
+
   function handleEditUrl() {
     const url = promptModelUrl(tempUrl);
-    if (url) {
-      tempUrl = url;
+    if (!url || url === tempUrl) return;
+    if (!/^https?:[/][/]/i.test(url) || !URL.canParse(url)) {
+      alert('Enter a valid HTTP or HTTPS URL.');
+      return;
     }
+    tempUrl = url;
+    return handleFetch();
+  }
+
+  function removeUrl() {
+    tempUrl = undefined;
   }
 
   async function handleSave() {
@@ -331,7 +354,10 @@
         previewUrl: tempPreviewUrl,
       };
 
-      const apiRes = await comfyGridApiClient.postModelInfo(targetModel.full_path, payload);
+      const apiRes = await comfyGridApiClient.postModelInfo(targetModel.full_path, {
+        ...payload,
+        url: payload.url ?? null,
+      });
       if (!apiRes.ok) {
         throw new Error('Failed to save model info');
       }
@@ -354,6 +380,7 @@
       targetModel.modified = Date.now();
       if (isCurrentSession(sessionId)) {
         if (tempPreviewUrl === payload.previewUrl) tempPreviewUrl = undefined;
+        fetchedUnsaved = false;
         saved = true;
       }
     } catch (e) {
@@ -425,7 +452,7 @@
     <div class="modal-content" inert={isNavigating}>
       {#if model}
         <div class="modal-header gap-2">
-          <h5 class="modal-title d-flex align-items-center gap-2" style="min-width: 0;">
+          <div class="modal-title h5 d-flex align-items-center gap-2" style="min-width: 0;">
             <button
               type="button"
               class="btn p-0 border-0 d-flex"
@@ -442,43 +469,70 @@
             </button>
             <span class="text-truncate" title={model.name}>{model.name}</span>
             {#if tempUrl}
-              <a
-                href={tempUrl}
-                target="_blank"
-                rel="noopener noreferrer"
-                title="Open model URL"
-                aria-label="Open model URL"
+              <div class="btn-group btn-group-sm flex-shrink-0">
+                <a
+                  href={tempUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  class="btn btn-outline-secondary d-flex align-items-center gap-1"
+                  title={tempUrl}
+                >
+                  <span class="text-truncate" style="max-width: 20vw">{siteName(tempUrl)}</span>
+                  <Globe size={14} />
+                </a>
+                <DropdownMenu.Root>
+                  <DropdownMenu.Trigger
+                    class="btn btn-outline-secondary d-flex align-items-center px-1"
+                    aria-label="Model URL options"
+                    title="Model URL options"
+                    disabled={isFetching || isSaving}
+                  >
+                    {#if isFetching}
+                      <span class="spinner-border spinner-border-sm" aria-hidden="true"></span>
+                      <span class="visually-hidden" role="status">Loading...</span>
+                    {:else}
+                      <ChevronDown size={16} />
+                    {/if}
+                  </DropdownMenu.Trigger>
+                  <DropdownMenu.Portal to={modalElement}>
+                    <DropdownMenu.Content
+                      class="dropdown-menu show cg-menu"
+                      align="center"
+                      sideOffset={4}
+                      preventScroll={false}
+                    >
+                      <DropdownMenu.Item class="dropdown-item cg-menu-item" onSelect={handleFetch}>
+                        <RotateCw size={16} /> Refresh Info
+                      </DropdownMenu.Item>
+                      <DropdownMenu.Item
+                        class="dropdown-item cg-menu-item"
+                        onSelect={handleEditUrl}
+                      >
+                        <Link size={16} /> Edit URL
+                      </DropdownMenu.Item>
+                      <DropdownMenu.Separator class="dropdown-divider" />
+                      <DropdownMenu.Item
+                        class="dropdown-item cg-menu-item text-danger"
+                        onSelect={removeUrl}
+                      >
+                        <Trash2 size={16} /> Remove URL
+                      </DropdownMenu.Item>
+                    </DropdownMenu.Content>
+                  </DropdownMenu.Portal>
+                </DropdownMenu.Root>
+              </div>
+            {:else}
+              <button
+                type="button"
+                class="btn btn-sm btn-outline-secondary d-flex align-items-center gap-1 flex-shrink-0"
+                onclick={handleEditUrl}
+                disabled={isSaving || isFetching}
               >
-                <Link size={14} />
-              </a>
+                <Plus size={14} /> Add URL
+              </button>
             {/if}
-          </h5>
+          </div>
           <div class="ms-auto d-flex align-items-center gap-1 flex-shrink-0 pe-2 border-end">
-            <button
-              type="button"
-              class="btn btn-sm btn-icon btn-outline-secondary"
-              title="Fetch Info"
-              aria-label="Fetch Info"
-              onclick={handleFetch}
-              disabled={isFetching || isSaving}
-            >
-              {#if isFetching}
-                <span class="spinner-border spinner-border-sm" aria-hidden="true"></span>
-                <span class="visually-hidden" role="status">Loading...</span>
-              {:else}
-                <RotateCw size={16} />
-              {/if}
-            </button>
-            <button
-              type="button"
-              class="btn btn-sm btn-icon btn-outline-secondary"
-              title="Edit URL"
-              aria-label="Edit URL"
-              onclick={handleEditUrl}
-              disabled={isFetching || isSaving}
-            >
-              <Pencil size={16} />
-            </button>
             <span title="Save model info (Ctrl+S)" class="d-flex">
               <button
                 type="button"

@@ -1,6 +1,6 @@
 <script lang="ts">
   import type { Snippet } from 'svelte';
-  import { Copy, Info, Link, Tag } from '@lucide/svelte';
+  import { Copy, Globe, Info, Tag } from '@lucide/svelte';
   import { fetchModelDetails } from '@/services/models-service';
   import { appState } from '@/states/app-state.svelte';
   import type { Model } from '@/states/storage-state.svelte';
@@ -105,10 +105,10 @@
         <a
           href={`${model.url}`}
           target="_blank"
-          aria-label="Open Civitai"
+          aria-label="Open URL"
           onclick={(e) => e.stopPropagation()}
         >
-          <Link size={16} class="text-white" />
+          <Globe size={16} class="text-white" />
         </a>
       {/if}
       {#if triggerWords.length > 0}
