@@ -20,6 +20,7 @@
   import { comfyGridApiClient } from '@/api/api-client';
   import { fetchModelDetails } from '@/services/models-service';
   import { appState } from '@/states/app-state.svelte';
+  import { renderMixedDescription } from '@/utils/model-description';
   import NoPreview from '../common/NoPreview.svelte';
 
   let modalElement = $state<HTMLDivElement>();
@@ -219,7 +220,9 @@
       );
     const format = model?.descriptionFormat;
     const html =
-      format === 'html' || (format !== 'md' && hasHtmlTags) ? text : (marked.parse(text) as string);
+      format === 'html' || hasHtmlTags
+        ? renderMixedDescription(text, format === 'md')
+        : (marked.parse(text) as string);
     return DOMPurify.sanitize(html) as string;
   }
 
@@ -702,6 +705,24 @@
   }
   .description {
     min-width: 0;
+    :global(table) {
+      width: 100%;
+      margin-bottom: 1rem;
+    }
+    :global(th),
+    :global(td) {
+      border: 1px solid var(--bs-border-color);
+      padding: 0.4rem 0.6rem;
+      vertical-align: top;
+    }
+    :global(th),
+    :global(pre) {
+      background: var(--bs-tertiary-bg);
+    }
+    :global(pre) {
+      padding: 0.75rem;
+      border-radius: var(--bs-border-radius);
+    }
     > div {
       white-space: normal;
       overflow-y: auto;
