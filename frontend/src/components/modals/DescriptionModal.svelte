@@ -370,6 +370,26 @@
       tempPreviewUrl = url;
     }
   }
+
+  function loadOriginal(image: HTMLImageElement, url: string | undefined) {
+    if (!url) return;
+    const original = new Image();
+    original.src = url;
+    original.decode().then(
+      () => {
+        if (image.isConnected) image.src = url;
+      },
+      () => {
+        // Keep the thumbnail if the original is unavailable or cannot be decoded.
+      },
+    );
+    return {
+      destroy() {
+        original.removeAttribute('src');
+      },
+    };
+  }
+
   function isVideoFile(url?: string): boolean {
     if (!url) return false;
     const cleanUrl = url.split('?')[0].toLowerCase();
@@ -585,9 +605,11 @@
             <div class="d-flex flex-column gap-2" style="width: 300px; min-width: 300px;">
               <div style="height: 400px;">
                 {#if model.preview || tempPreviewUrl}
+                  {@const path = tempPreviewUrl
+                    ? ''
+                    : (model.preview ?? '').split(/[/\\]/).map(encodeURIComponent).join('/')}
                   {@const currentUrl =
-                    tempPreviewUrl ||
-                    `/comfygrid/api/thumbnail=${model.preview}?t=${model.modified}`}
+                    tempPreviewUrl || `/comfygrid/api/thumbnail=${path}?t=${model.modified}`}
                   {@const isVideo = isVideoFile(tempPreviewUrl || model.preview)}
                   {#if isVideo}
                     <video
@@ -604,16 +626,21 @@
                       <track kind="captions" />
                     </video>
                   {:else}
-                    <!-- svelte-ignore a11y_click_events_have_key_events -->
-                    <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
-                    <img
-                      src={currentUrl}
-                      class="img-fluid rounded border h-100 object-fit-cover w-100"
-                      style="min-width: 300px; cursor: pointer;"
-                      alt="Preview"
-                      title="Click to set image URL"
-                      onclick={inputImageUrl}
-                    />
+                    {#key currentUrl}
+                      <!-- svelte-ignore a11y_click_events_have_key_events -->
+                      <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
+                      <img
+                        src={currentUrl}
+                        use:loadOriginal={path
+                          ? `/comfygrid/api/file=models/${path}?t=${model.modified}`
+                          : undefined}
+                        class="img-fluid rounded border h-100 object-fit-cover w-100"
+                        style="min-width: 300px; cursor: pointer;"
+                        alt="Preview"
+                        title="Click to set image URL"
+                        onclick={inputImageUrl}
+                      />
+                    {/key}
                   {/if}
                 {:else}
                   <!-- svelte-ignore a11y_click_events_have_key_events -->

@@ -375,15 +375,23 @@ def fetch_info(request: FetchInfoRequest):
                 versions = model_json.get("modelVersions") or []
                 if version_match:
                     version_id = version_match.group(1)
+                    summary = next((v for v in versions if str(v.get("id")) == version_id), None)
                     try:
                         result = _civitai_get(client, f"{base}/model-versions/{version_id}")
                     except httpx.TimeoutException:
                         # The model endpoint may contain a summary of this exact version.
-                        summary = next((v for v in versions if str(v.get("id")) == version_id), None)
                         if not summary:
                             raise
                         logging.warning("fetch_info: using Civitai summary for version %s", version_id)
                         result = dict(summary)
+                    else:
+                        # The model endpoint can include previews beyond the version endpoint's limit.
+                        if summary and summary.get("images"):
+                            previews = {}
+                            for image in (result.get("images") or []) + summary["images"]:
+                                if image.get("url"):
+                                    previews.setdefault(image["url"], image)
+                            result["images"] = list(previews.values())
                 elif versions:
                     result = dict(versions[0])
                 else:
