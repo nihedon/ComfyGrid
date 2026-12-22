@@ -221,6 +221,10 @@
 
   function renderDescription(text: string): string {
     if (!text) return '';
+    // Previously saved model cards can start with Markdown and end with an HTML table.
+    if (/^\s*#{1,6}[ \t]+/.test(text)) {
+      return DOMPurify.sanitize(marked.parse(text, { async: false })) as string;
+    }
     const hasHtmlTags =
       /<\/?(p|div|br|h[1-6]|ul|ol|li|table|tr|td|blockquote|section|article|span|a|b|strong|i|em)\b/i.test(
         text,
@@ -234,7 +238,7 @@
   }
 
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  function applyFetchedData(data: any) {
+  function applyFetchedData(data: any, sourceUrl: string) {
     if (!data.model) {
       data.model = { nsfw: false };
     }
@@ -261,7 +265,16 @@
     const fetchedWords: string[] = Array.isArray(rawWords) ? rawWords : [];
 
     if (data.description) {
-      tempDescription = formatDescriptionHtml(data.description);
+      // Hugging Face cards are Markdown with optional HTML blocks. Formatting
+      // them as HTML first destroys Markdown line breaks and code indentation.
+      if (/^https?:\/\/(?:www\.)?huggingface\.co\//i.test(sourceUrl)) {
+        tempDescription =
+          model?.descriptionFormat === 'md'
+            ? data.description
+            : marked.parse(data.description, { async: false });
+      } else {
+        tempDescription = formatDescriptionHtml(data.description);
+      }
     }
 
     // eslint-disable-next-line svelte/prefer-svelte-reactivity
@@ -299,7 +312,7 @@
         const reason = Array.isArray(detail) ? detail.map((item) => item.msg).join(', ') : detail;
         throw new Error(`HTTP ${res.status}${reason ? '\n' + reason : ''}`);
       }
-      applyFetchedData(res.json);
+      applyFetchedData(res.json, urlToFetch);
       fetchedUnsaved = true;
     } catch (e) {
       if (!isCurrentSession(sessionId)) return;
