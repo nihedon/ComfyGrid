@@ -19,7 +19,7 @@ async def upload(comfy_service: ComfyUIService = Depends(get_comfy_service), fil
 
     try:
         comfyui_input_service.save_upload_to_input(
-            comfy_service.comfyui_path,
+            comfy_service.input_directory,
             file.file,
             filename,
         )
@@ -36,7 +36,7 @@ async def upload_to_input(request: Request, data: dict, comfy_service: ComfyUISe
         return JSONResponse({"error": "url and filename are required"}, status_code=400)
 
     try:
-        comfyui_input_service.resolve_input_path(comfy_service.comfyui_path, filename)
+        comfyui_input_service.resolve_input_path(comfy_service.input_directory, filename)
     except ValueError:
         return JSONResponse({"error": "Invalid path"}, status_code=400)
 
@@ -47,7 +47,7 @@ async def upload_to_input(request: Request, data: dict, comfy_service: ComfyUISe
 
     try:
         comfyui_input_service.save_bytes_to_input(
-            comfy_service.comfyui_path,
+            comfy_service.input_directory,
             response.content,
             filename,
         )

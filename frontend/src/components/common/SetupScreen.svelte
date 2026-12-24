@@ -20,6 +20,7 @@
   import type { MenuEntry } from '@/types/menu';
   import AppLogo from './AppLogo.svelte';
   import AppMenu from './AppMenu.svelte';
+  import LaunchArguments from './LaunchArguments.svelte';
 
   let { onLaunched }: { onLaunched: () => void } = $props();
   const editor = new SetupProfiles();
@@ -335,21 +336,19 @@
                     type="number"
                     min="1"
                     max="65535"
-                    bind:value={editor.draft.comfyui_port}
+                    value={Number.isFinite(editor.draft.comfyui_port)
+                      ? editor.draft.comfyui_port
+                      : ''}
+                    oninput={(event) => editor.setPort(event.currentTarget.valueAsNumber)}
                     required
                   />
                 </div>
               </div>
-              <details open={Boolean(editor.draft.comfyui_args)}>
-                <summary>{$t('setup.advanced')}</summary>
-                <div class="pt-3">
-                  <label class="form-label" for="profile-args">{$t('setup.args')}</label><textarea
-                    id="profile-args"
-                    class="form-control font-monospace"
-                    rows="3"
-                    bind:value={editor.draft.comfyui_args}></textarea>
-                </div>
-              </details>
+              {#key editor.draft}
+                <LaunchArguments
+                  bind:args={() => editor.draft.comfyui_args, (args) => editor.setArgs(args)}
+                />
+              {/key}
             {/if}
           </fieldset>
           {#if editor.error}<div class="alert alert-danger mt-3 mb-0" role="alert">
@@ -631,11 +630,6 @@
     display: grid;
     grid-template-columns: minmax(0, 1fr) 110px;
     gap: 16px;
-  }
-  summary {
-    font-size: 14px;
-    color: var(--bs-secondary-color);
-    cursor: pointer;
   }
   .setup-footer {
     border-top: 1px solid var(--bs-border-color);

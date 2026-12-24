@@ -76,15 +76,17 @@ def list_files(dir_name: str, ext: str, refresh: bool = False, comfy_service: Co
     if not dir_name or not extensions:
         return JSONResponse({"error": "dir_name and ext are required"}, status_code=400)
 
-    comfyui_path = Path(comfy_service.comfyui_path)
+    if dir_name not in ("models", "input"):
+        return JSONResponse({"error": "Invalid directory"}, status_code=400)
+    root = comfy_service.models_directory if dir_name == "models" else comfy_service.input_directory
     if refresh:
-        file_service.clear_model_cache(comfyui_path, dir_name)
-    return JSONResponse(file_service.list_models(comfyui_path, dir_name, extensions))
+        file_service.clear_model_cache(root)
+    return JSONResponse(file_service.list_models(root, dir_name, extensions))
 
 
 @router.get("/file={file_path:path}")
 def get_file(file_path: str, comfy_service: ComfyUIService = Depends(get_comfy_service)):
-    path = file_service.resolve_file_path(comfy_service.comfyui_path, file_path)
+    path = file_service.resolve_file_path(comfy_service.models_directory, file_path)
     if path is None:
         return JSONResponse({"error": "Invalid path"}, status_code=404)
     return FileResponse(path)
@@ -92,9 +94,9 @@ def get_file(file_path: str, comfy_service: ComfyUIService = Depends(get_comfy_s
 
 @router.get("/model_info={path:path}")
 def get_model_info(path: str, comfy_service: ComfyUIService = Depends(get_comfy_service)):
-    comfyui_path = Path(comfy_service.comfyui_path)
+    models_directory = comfy_service.models_directory
     try:
-        full_path = file_service.resolve_model_info_path(comfyui_path, path)
+        full_path = file_service.resolve_model_info_path(models_directory, path)
         description_path = file_service.resolve_description_path(full_path)
         civitai_meta_path = resolve_within(full_path.parent, full_path.with_suffix(".civitai.info"))
     except ValueError:
@@ -120,7 +122,7 @@ def get_model_info(path: str, comfy_service: ComfyUIService = Depends(get_comfy_
             try:
                 civitai_meta_file = file_service._read_file(civitai_meta_path)
                 # pyrefly: ignore [missing-attribute]
-                metadata_dict = orjson.loads(civitai_meta_file.replace("¥", "\\"))
+                metadata_dict = orjson.loads(civitai_meta_file.replace("ﾂ･", "\\"))
                 id = metadata_dict.get("id", None)
                 model_id = metadata_dict.get("modelId", None)
                 if id is not None and model_id is not None and "downloadUrl" in metadata_dict:
@@ -146,22 +148,22 @@ def get_model_info(path: str, comfy_service: ComfyUIService = Depends(get_comfy_
 
 @router.post("/model_info={path:path}")
 async def save_model_info(request: Request, path: str, comfy_service: ComfyUIService = Depends(get_comfy_service)):
-    comfyui_path = Path(comfy_service.comfyui_path)
+    models_directory = comfy_service.models_directory
     try:
-        full_path = file_service.resolve_model_info_path(comfyui_path, path)
+        full_path = file_service.resolve_model_info_path(models_directory, path)
     except ValueError:
         return JSONResponse({"error": "Invalid path"}, status_code=400)
 
     try:
         data = await request.json()
         # Keep blocking file, database and network work off the event loop.
-        return await asyncio.to_thread(_save_model_info, comfyui_path, full_path, path, data)
+        return await asyncio.to_thread(_save_model_info, models_directory, full_path, path, data)
     except Exception as e:
         logger.error("Error saving model info: %s", e)
         return JSONResponse({"error": str(e)}, status_code=500)
 
 
-def _save_model_info(comfyui_path: Path, full_path: Path, path: str, data: dict):
+def _save_model_info(models_directory: file_service.ModelPaths, full_path: Path, path: str, data: dict):
     db_key = str(Path("models") / Path(path).relative_to("models")) if path.startswith("models/") else path
 
     try:
@@ -204,7 +206,7 @@ def _save_model_info(comfyui_path: Path, full_path: Path, path: str, data: dict)
             except Exception as e:
                 logger.error("Error downloading preview image: %s", e)
 
-        file_service.clear_model_cache(comfyui_path, "models")
+        file_service.clear_model_cache(models_directory)
         return {"message": "success"}
     except Exception as e:
         logger.error("Error saving model info: %s", e)
@@ -234,7 +236,7 @@ def gallery_media(filename: str, subfolder: str = "", type: str = "output", comf
 
 @router.get("/output={file_path:path}")
 def get_output_file(file_path: str, comfy_service: ComfyUIService = Depends(get_comfy_service)):
-    path = file_service.resolve_output_path(comfy_service.output_directory, file_path)
+    path = file_service.resolve_output_path(comfy_service.output_directory, comfy_service.temp_directory, file_path)
     if path is None:
         return JSONResponse({"error": "Invalid path"}, status_code=404)
     return FileResponse(path)
@@ -242,7 +244,7 @@ def get_output_file(file_path: str, comfy_service: ComfyUIService = Depends(get_
 
 @router.get("/thumbnail={path:path}")
 def get_thumbnail(path: str, comfy_service: ComfyUIService = Depends(get_comfy_service)):
-    result, error, media_type = file_service.get_model_thumbnail(comfy_service.comfyui_path, path)
+    result, error, media_type = file_service.get_model_thumbnail(comfy_service.models_directory, path)
     if error is not None:
         status_code = 404 if error == "File not found" else 500
         return JSONResponse({"error": error}, status_code=status_code)
@@ -270,7 +272,7 @@ def apply_mask(
         return JSONResponse({"error": "Invalid file name"}, status_code=400)
 
     try:
-        save_path = comfyui_input_service.resolve_input_path(comfy_service.comfyui_path, filename, subfolder)
+        save_path = comfyui_input_service.resolve_input_path(comfy_service.input_directory, filename, subfolder)
     except ValueError:
         return JSONResponse({"error": "Invalid path"}, status_code=400)
 
@@ -288,8 +290,9 @@ def apply_mask(
 @router.delete("/delete_image")
 def delete_image(type: str, filename: str, subfolder: str | None = None, comfy_service: ComfyUIService = Depends(get_comfy_service)):
     target_path, error = file_service.resolve_image_delete_path(
-        comfy_service.comfyui_path,
+        comfy_service.input_directory,
         comfy_service.output_directory,
+        comfy_service.temp_directory,
         type,
         filename,
         subfolder,
@@ -303,8 +306,8 @@ def delete_image(type: str, filename: str, subfolder: str | None = None, comfy_s
 
     try:
         target_path.unlink()
-        comfyui_path = Path(comfy_service.comfyui_path)
-        file_service.clear_model_cache(comfyui_path, type)
+        if type == "input":
+            file_service.clear_model_cache(comfy_service.input_directory)
         return {"message": "deleted"}
     except Exception as e:
         return JSONResponse({"error": str(e)}, status_code=500)

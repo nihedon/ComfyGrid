@@ -16,6 +16,7 @@ from PIL import Image, ImageOps
 from tqdm import tqdm
 
 from comfygrid.core.paths import resolve_within
+from comfygrid.services.model_paths import ModelPaths
 from comfygrid.domain.image import resize_with_crop
 from comfygrid.infrastructure import model_repository
 from comfygrid.infrastructure.cache import cache_thumbnail, load_thumbnail
@@ -28,56 +29,43 @@ CACHE_TTL_SECONDS = 30
 cv2.setNumThreads(0)
 
 
-def clear_model_cache(comfyui_path: Path, dir_name: str) -> None:
-    target_path = str(comfyui_path / dir_name)
-    keys_to_remove = [k for k in _model_cache if k[0] == target_path]
+def clear_model_cache(model_path: Path | ModelPaths) -> None:
+    keys_to_remove = [k for k in _model_cache if k[0] == model_path]
     for k in keys_to_remove:
         _model_cache.pop(k, None)
 
 
-def list_models(comfyui_path: Path, dir_name: str, extensions: list[str]) -> list[dict]:
-    cache_key = (str(comfyui_path / dir_name), tuple(sorted(extensions)))
+def list_models(model_path: Path | ModelPaths, dir_name: str, extensions: list[str]) -> list[dict]:
+    cache_key = (model_path, tuple(sorted(extensions)))
     if cache_key in _model_cache:
         cached_time, cached_result = _model_cache[cache_key]
         if (time.time() - cached_time) < CACHE_TTL_SECONDS:
             return cached_result
 
-    return _get_models(comfyui_path, dir_name, extensions)
+    return _get_models(model_path, dir_name, extensions)
 
 
-def _get_models(comfyui_path: Path, dir_name: str, extensions: list[str]) -> list[dict]:
-    model_path = comfyui_path / dir_name
-    if not os.path.isdir(model_path):
-        return []
-
+def _get_models(model_path: Path | ModelPaths, dir_name: str, extensions: list[str]) -> list[dict]:
     model_info_list = []
-    seen_abs_paths: set[str] = set()
+    seen = set()
     futures = []
-
-    all_db_metas = {}
-    if dir_name == "models":
-        all_db_metas = model_repository.get_all_model_metas()
-
+    all_db_metas = model_repository.get_all_model_metas() if dir_name == "models" else {}
+    roots = model_path.scan_roots() if isinstance(model_path, ModelPaths) else [("", model_path, Path())]
     with ThreadPoolExecutor() as executor:
-        for root, _, files in os.walk(model_path, followlinks=True):
-            if dir_name == "models":
-                if root == str(model_path):
-                    continue
-
-                relative = Path(root).relative_to(comfyui_path)
-                sub_dir = relative.parts[1]
-            else:
-                sub_dir = ""
-
-            for filename in files:
-                if any(filename.endswith(e) for e in extensions):
-                    abs_path = str(Path(root, filename).resolve())
-                    if abs_path in seen_abs_paths:
+        for category, directory, prefix in roots:
+            for root, _, files in os.walk(directory, followlinks=True):
+                relative = Path(root).relative_to(directory)
+                for filename in files:
+                    if not filename.endswith(tuple(extensions)):
                         continue
-                    seen_abs_paths.add(abs_path)
-                    futures.append(
-                        executor.submit(_make_model_info, root, filename, dir_name, sub_dir, model_path, all_db_metas)
-                    )
+                    # ComfyUI resolves duplicate names in registration order.
+                    key = (category, relative / filename)
+                    if key in seen:
+                        continue
+                    seen.add(key)
+                    futures.append(executor.submit(
+                        _make_model_info, root, filename, dir_name, category, relative, prefix, all_db_metas
+                    ))
 
         new_models = []
         for future in tqdm(as_completed(futures), total=len(futures), desc=f"Loading {dir_name}", unit="file"):
@@ -89,7 +77,7 @@ def _get_models(comfyui_path: Path, dir_name: str, extensions: list[str]) -> lis
         if new_models:
             model_repository.bulk_upsert_model_metas(new_models)
 
-    cache_key = (str(model_path), tuple(sorted(extensions)))
+    cache_key = (model_path, tuple(sorted(extensions)))
     _model_cache[cache_key] = (time.time(), model_info_list)
     return model_info_list
 
@@ -112,20 +100,11 @@ def resolve_description_path(model: Path) -> Path:
     return resolve_within(model.parent, model.with_suffix(DESCRIPTION_SUFFIXES[-1]))
 
 
-def _make_model_info(root: str, filename: str, dir_name: str, sub_dir: str, model_path: Path, all_db_metas: dict) -> dict:
+def _make_model_info(root: str, filename: str, dir_name: str, sub_dir: str,
+                     relative: Path, prefix: Path, all_db_metas: dict) -> dict:
     model_info = {}
-    rel_dir = os.path.relpath(root, model_path)
-    if rel_dir == ".":
-        rel_dir = ""
-
-    if dir_name == "models":
-        model_rel_dir = os.path.relpath(root, model_path / sub_dir)
-        if model_rel_dir == ".":
-            model_rel_dir = ""
-    else:
-        model_rel_dir = rel_dir
-
-    model_info["path"] = str(Path(model_rel_dir, filename))
+    rel_dir = prefix / relative
+    model_info["path"] = str(relative / filename)
     model_info["full_path"] = str(Path(dir_name, rel_dir, filename))
     model_info["category"] = sub_dir
     name_without_ext = os.path.splitext(filename)[0]
@@ -173,7 +152,7 @@ def _make_model_info(root: str, filename: str, dir_name: str, sub_dir: str, mode
                 import orjson
                 content = _read_file(metadata_path)
                 if content:
-                    civitai_info = orjson.loads(content.replace("¥", "\\"))
+                    civitai_info = orjson.loads(content.replace("ﾂ･", "\\"))
 
                     id = civitai_info.get("id", None)
                     model_id = civitai_info.get("modelId", None)
@@ -216,12 +195,9 @@ def has_unsafe_path_fragment(path: str | None) -> bool:
     return bool(path and ".." in path)
 
 
-def resolve_model_info_path(comfyui_path: Path, path: str) -> Path:
+def resolve_model_info_path(models_directory: ModelPaths, path: str) -> Path:
     try:
-        models_root = Path(os.path.abspath(comfyui_path / "models"))
-        target = Path(os.path.abspath(comfyui_path / path))
-        if target == models_root or not target.is_relative_to(models_root):
-            raise ValueError("Model path must be inside the models directory.")
+        target = models_directory.resolve(Path(path).relative_to("models"))
         # Model directories can be configured using symlinks and junctions.
         # File links must still stay inside the selected model directory.
         model_directory = target.parent.resolve()
@@ -230,20 +206,23 @@ def resolve_model_info_path(comfyui_path: Path, path: str) -> Path:
         raise ValueError(f"Invalid model path: {path}") from exc
 
 
-def resolve_file_path(comfyui_path: str, file_path: str) -> Path | None:
+def resolve_file_path(models_directory: ModelPaths, file_path: str) -> Path | None:
     if has_unsafe_path_fragment(file_path):
         return None
 
     if file_path.startswith("models/"):
-        path = Path(comfyui_path, file_path)
+        try:
+            path = resolve_model_info_path(models_directory, file_path)
+        except ValueError:
+            return None
     else:
         path = Path(file_path)
 
     return path if path.is_file() else None
 
 
-def resolve_output_path(output_directory: str, file_path: str) -> Path | None:
-    if has_unsafe_path_fragment(file_path):
+def resolve_output_path(output_directory: str, temp_directory: str, file_path: str) -> Path | None:
+    if not output_directory or not temp_directory or has_unsafe_path_fragment(file_path):
         return None
 
     output_dir = Path(output_directory)
@@ -251,28 +230,22 @@ def resolve_output_path(output_directory: str, file_path: str) -> Path | None:
     if output_path.is_file():
         return output_path
 
-    temp_path = output_dir.parent / "temp" / file_path
+    temp_path = Path(temp_directory) / file_path
     return temp_path if temp_path.is_file() else None
 
 
 VIDEO_EXTENSIONS = {".mp4", ".webm", ".m4v", ".ogv", ".mov"}
 
 
-def get_model_thumbnail(comfyui_path: str, path: str) -> tuple[bytes | None, str | None, str]:
-    thumbnail_filepath = Path(comfyui_path, "models", path)
-
-    if not thumbnail_filepath.exists():
-        unquoted = unquote(path)
-        alt1 = Path(comfyui_path, "models", unquoted)
-        if alt1.exists():
-            thumbnail_filepath = alt1
-        else:
-            quoted = quote(path, safe="/\\")
-            alt2 = Path(comfyui_path, "models", quoted)
-            if alt2.exists():
-                thumbnail_filepath = alt2
-
-    if not thumbnail_filepath.exists():
+def get_model_thumbnail(models_directory: ModelPaths, path: str) -> tuple[bytes | None, str | None, str]:
+    for candidate in (path, unquote(path), quote(path)):
+        try:
+            thumbnail_filepath = resolve_model_info_path(models_directory, str(Path("models", candidate)))
+        except ValueError:
+            continue
+        if thumbnail_filepath.is_file():
+            break
+    else:
         return None, "File not found", "image/webp"
 
     ext = thumbnail_filepath.suffix.lower()
@@ -369,8 +342,9 @@ def apply_mask(img_bytes: bytes, mask_bytes: bytes, save_path: Path) -> None:
 
 
 def resolve_image_delete_path(
-    comfyui_path: str,
+    input_directory: Path,
     output_directory: str,
+    temp_directory: str,
     image_type: str,
     filename: str,
     subfolder: str | None,
@@ -379,11 +353,11 @@ def resolve_image_delete_path(
         return None, "Invalid path"
 
     if image_type == "input":
-        root_dir = Path(comfyui_path, "input")
+        root_dir = input_directory
     elif image_type == "output":
         root_dir = Path(output_directory)
     elif image_type == "temp":
-        root_dir = Path(output_directory, "..", "temp")
+        root_dir = Path(temp_directory)
     else:
         return None, "Invalid type"
 

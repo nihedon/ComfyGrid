@@ -1,8 +1,14 @@
+import ipaddress
+import logging
+import os
+import secrets
 import io
 import time
 # pyrefly: ignore [missing-import]
 from urllib.parse import urlencode
 
+# pyrefly: ignore [missing-import]
+import folder_paths
 # pyrefly: ignore [missing-import]
 import comfy.sample
 # pyrefly: ignore [missing-import]
@@ -63,6 +69,45 @@ def hook_get_output_data():
         return output, ui, has_subgraph, literal_bool
 
     execution.get_output_data = get_output_data
+
+
+_directory_token = os.environ.pop("COMFYGRID_DIRECTORY_TOKEN", "")
+
+
+def _model_folders():
+    result = {}
+    for category in list(folder_paths.folder_names_and_paths):
+        if not isinstance(category, str) or category in ("custom_nodes", "configs"):
+            continue
+        try:
+            # Extensions can add extra fields to the registry entry. Let
+            # ComfyUI read the path list instead of unpacking the entry here.
+            folders = folder_paths.get_folder_paths(category)
+            if isinstance(folders, (str, os.PathLike)):
+                folders = [folders]
+            paths = [os.path.abspath(os.fsdecode(p)) for p in folders if p]
+            if paths:
+                result[category] = paths
+        except Exception:
+            logging.exception("ComfyGrid: skipping invalid folder registration %r", category)
+    return result
+
+
+@PromptServer.instance.routes.get("/comfygrid/directories")
+async def get_comfygrid_directories(request):
+    peer = request.transport.get_extra_info("peername") if request.transport else None
+    if not peer or not ipaddress.ip_address(peer[0]).is_loopback or not _directory_token:
+        raise web.HTTPForbidden()
+    if not secrets.compare_digest(request.headers.get("X-ComfyGrid-Token", "").encode(), _directory_token.encode()):
+        raise web.HTTPForbidden()
+
+    paths = {"models": os.path.abspath(folder_paths.models_dir)}
+    for name in ("input", "output", "temp", "user", "previews"):
+        getter = getattr(folder_paths, f"get_{name}_directory", None)
+        if getter:
+            paths[name] = os.path.abspath(getter())
+    paths["folders"] = _model_folders()
+    return web.json_response(paths, headers={"Cache-Control": "no-store"})
 
 
 preview_cache = {"data": b"", "type": "image/jpeg"}

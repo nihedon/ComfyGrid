@@ -1,5 +1,14 @@
 import { comfyGridApiClient } from '@/api/api-client';
 import type { SetupConfig, WorkspaceInfo } from '@/types/setup';
+import { type LaunchField, readField, setField, tokenizeArgs } from '@/utils/launch-args';
+
+const defaultPort = 8188;
+const portField: LaunchField = { id: 'port', flags: ['--port'], type: 'number' };
+
+function portOverride(args: string) {
+    if (!args.includes('--port')) return undefined;
+    return readField(tokenizeArgs(args) ?? [], portField).at(-1);
+}
 
 type Intent = { kind: 'select'; id: string } | { kind: 'new' } | { kind: 'duplicate' };
 type SetupApi = Pick<typeof comfyGridApiClient, 'getSetupConfig' | 'saveSetupProfile' | 'deleteSetupProfile' | 'postSetupLaunch' | 'postSetupStop'>;
@@ -51,9 +60,31 @@ export class SetupProfiles {
         this.draft = plainProfile(
             profile ?? { ...blankProfile(), connect_host: this.config.connect_host ?? '127.0.0.1', connect_port: this.config.connect_port ?? 8188 },
         );
+        const { comfyui_args: args, comfyui_port: port } = this.draft;
+        const override = this.draft.mode === 'launch' && portOverride(args);
+        if (this.draft.mode === 'launch' && port !== defaultPort && !override) {
+            this.setPort(port);
+        }
         this.baseline = JSON.stringify(plainProfile(this.draft));
+        // An older profile may have a manual override that the proxy never saw.
+        if (override) this.setArgs(args);
         this.error = '';
         this.saved = false;
+    }
+
+    setPort(port: number) {
+        this.draft.comfyui_port = port;
+        if (Number.isInteger(port) && port >= 1 && port <= 65535) {
+            this.draft.comfyui_args = setField(this.draft.comfyui_args, portField, port === defaultPort ? '' : String(port));
+        }
+    }
+
+    setArgs(args: string) {
+        this.draft.comfyui_args = args;
+        const tokens = tokenizeArgs(args);
+        if (!tokens) return;
+        const last = readField(tokens, portField).at(-1);
+        this.draft.comfyui_port = !last ? defaultPort : /^\d+$/.test(last.value) ? Number(last.value) : NaN;
     }
 
     request(intent: Intent) {
@@ -100,6 +131,9 @@ export class SetupProfiles {
 
     async save(): Promise<boolean> {
         if (this.pending) return false;
+        if (this.draft.mode === 'launch' && portOverride(this.draft.comfyui_args)) {
+            this.setPort(this.draft.comfyui_port);
+        }
         const profile = plainProfile(this.draft);
         if (!profile.name) {
             this.error = 'setup.error.name';

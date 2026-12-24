@@ -1,4 +1,5 @@
 import { appState } from '@/states/app-state.svelte';
+import { refreshModels } from './models-service';
 import logger from '@/utils/logger';
 import { notifyComfyUiStartupLog, updateComfyUiConnection, updateComfyUiDownload } from './comfyui-lifecycle-service';
 
@@ -6,6 +7,7 @@ export class ComfyUIHealthCheckService {
     private ws: WebSocket | null = null;
     private reconnectTimer: ReturnType<typeof setTimeout> | null = null;
     private isClosing = false;
+    private directoryRevision?: string;
 
     connect() {
         if (this.ws !== null || this.reconnectTimer !== null) return;
@@ -35,6 +37,12 @@ export class ComfyUIHealthCheckService {
                 const data = JSON.parse(event.data);
                 if (data.type === 'comfygrid.comfyui_status' && typeof data.started === 'boolean') {
                     appState.comfyUiState.statusPending = false;
+                    if (data.started && typeof data.directoryRevision === 'string') {
+                        if (this.directoryRevision !== undefined && this.directoryRevision !== data.directoryRevision) {
+                            void Promise.allSettled([refreshModels('models'), refreshModels('images'), refreshModels('videos')]);
+                        }
+                        this.directoryRevision = data.directoryRevision;
+                    }
                     updateComfyUiConnection(data.started);
                 } else if (data.type === 'comfygrid.startup_log' && typeof data.message === 'string') {
                     notifyComfyUiStartupLog();
