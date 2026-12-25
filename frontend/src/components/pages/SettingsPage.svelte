@@ -37,7 +37,10 @@
     sections.push(currentSection);
 
     for (const [key, formInfo] of forms.entries()) {
-      let rawSectionName = formInfo.group;
+      const llama = optionState.get('ComfyGrid.translation.engine') === 'llama.cpp';
+      if (key.startsWith('ComfyGrid.llama.') && !llama) continue;
+      if (llama && ['ComfyGrid.ollama.url', 'ComfyGrid.ollama.model'].includes(key)) continue;
+      let rawSectionName = /^(ComfyGrid)\.(llama|ollama|translation)\./.test(key) ? 'Translation' : formInfo.group;
       if (!rawSectionName) {
         const parts = key.split('.');
         if (parts.length >= 3) {

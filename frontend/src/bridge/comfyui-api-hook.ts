@@ -32,18 +32,24 @@ export class ComfyUiApiHook {
         }
 
         const orgSetDirtyCanvas = anyGraph.setDirtyCanvas;
-        if (orgSetDirtyCanvas) {
-            // eslint-disable-next-line @typescript-eslint/no-explicit-any
-            anyGraph.setDirtyCanvas = function (...args: any[]) {
-                const ret = orgSetDirtyCanvas.apply(this, args);
-                try {
-                    workflowManager.handleUpdateMode();
-                } catch (error) {
-                    logger.error('Failed to handle set dirty canvas:', error);
-                }
-                return ret;
-            };
-        }
+        let syncPending = false;
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        anyGraph.setDirtyCanvas = function (...args: any[]) {
+            const ret = orgSetDirtyCanvas.apply(this, args);
+            if (!syncPending && appState.uiState.activePageId === 'grid' && appState.comfyUiState.app?.rootGraph === graph) {
+                syncPending = true;
+                requestAnimationFrame(() => {
+                    syncPending = false;
+                    if (appState.comfyUiState.app?.rootGraph !== graph) return;
+                    try {
+                        workflowManager.handleUpdateMode();
+                    } catch (error) {
+                        logger.error('Failed to sync node modes:', error);
+                    }
+                });
+            }
+            return ret;
+        };
         anyGraph.setDirtyCanvas.__comfygrid__is_hooked__ = true;
     }
 

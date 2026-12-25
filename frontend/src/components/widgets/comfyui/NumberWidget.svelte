@@ -10,10 +10,29 @@
       max: number;
       step: number;
       step2: number;
+      precision?: number;
     }
   >;
 
   let { widget }: { widget: NumberWidget } = $props();
+  let input = $state<HTMLInputElement>();
+
+  const displayValue = $derived.by(() => {
+    const value = widget.value;
+    if (!Number.isFinite(value)) return String(value ?? '');
+    const precision = widget.options?.precision;
+    if (typeof precision === 'number' && Number.isInteger(precision) && precision >= 0 && precision <= 100) {
+      return value.toFixed(precision);
+    }
+    if (Number.isInteger(value)) return String(value);
+    const rounded = Number(value.toPrecision(15));
+    return String(Math.abs(value - rounded) <= 2 * Number.EPSILON * Math.abs(value) ? rounded : value);
+  });
+
+  $effect(() => {
+    const value = displayValue;
+    if (input && input !== document.activeElement) input.value = value;
+  });
 
   const scrubSettings = $derived({
     value: widget.value,
@@ -96,7 +115,7 @@
       class:has-progress={progress !== null}
       style:--number-progress={progress === null ? undefined : `${progress}%`}
       type="number"
-      value={widget.value}
+      bind:this={input}
       readonly={widget.readonly}
       use:scrubbableNumber={{
         getSettings: () => scrubSettings,
@@ -107,6 +126,7 @@
       step={widget?.options?.step2 ?? widget?.options?.step ?? undefined}
       onchange={handleChange}
       oninput={handleInput}
+      onblur={(e) => (e.currentTarget.value = displayValue)}
     />
   </div>
 </div>

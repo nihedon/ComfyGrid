@@ -21,8 +21,6 @@
   const jobThumbMap = new SvelteMap<string, HTMLElement>();
   const nodeThumbMap = new SvelteMap<number, HTMLElement>();
 
-  const showNodeStrip = $derived(galleryState.currentGalleryNodes.length > 1);
-
   const hasSavedImages = $derived(galleryState.galleryJobs.some((job) => job.hasSaved));
 
   const hasViewedImages = $derived(
@@ -103,6 +101,7 @@
 
   $effect(() => {
     if (galleryState.galleryJobs.length === 0) {
+      fullscreen = false;
       galleryState.selectedJobIndex = 0;
       galleryState.selectedNodeIndex = undefined;
       return;
@@ -347,7 +346,7 @@
               {#if genAssets.isVideo && genAssets.videoSingle}
                 <video
                   use:cleanVideo
-                  src={genAssets.videoSingle}
+                  src={galleryManager.mediaUrl(genAssets.videoSingle)}
                   class="generated object-fit-contain"
                   controls
                   loop
@@ -357,7 +356,9 @@
               {:else}
                 {@const isCompare =
                   genAssets.originalCompare && genAssets.originalCompare.length > 1}
-                {@const src = isCompare ? genAssets.originalCompare : [genAssets.originalSingle]}
+                {@const src = (isCompare ? genAssets.originalCompare : [genAssets.originalSingle])?.map(
+                  (url) => url && galleryManager.mediaUrl(url),
+                )}
                 {#if isCompare && src && src.length > 1}
                   <div class="generated object-fit-contain">
                     <ImageCompare
@@ -425,7 +426,7 @@
       </div>
 
       <!-- Node thumbnails strip (shown only when current job has multiple nodes) -->
-      {#if showNodeStrip}
+      {#if galleryState.showNodeStrip}
         <div
           class="node-thumbnails w-100 d-flex align-items-start gap-2 py-1 px-2 overflow-x-auto"
           bind:this={nodeElementContainer}
@@ -469,24 +470,28 @@
         <button
           class="btn btn-primary flex-grow-1 d-flex align-items-center justify-content-center gap-1 p-1"
           aria-label="Save (ctrl + s)"
+          disabled={!galleryManager.canAccessMedia}
           onclick={() => galleryManager.saveImage(getMetadata())}
           ><Save size={16} /> (ctrl + s)</button
         >
         <button
           class="btn btn-primary d-flex align-items-center justify-content-center"
           aria-label="Download"
+          disabled={!galleryManager.canAccessMedia}
           onclick={() => galleryManager.downloadImage(getMetadata())}><Download size={16} /></button
         >
         <button
           class="btn btn-secondary d-flex align-items-center justify-content-center"
           aria-label="Send to input"
           title={$t('gallery.send_to_input')}
+          disabled={!galleryManager.canAccessMedia}
           onclick={() => galleryManager.uploadToInput()}><Upload size={16} /></button
         >
         <button
           class="btn btn-secondary d-flex align-items-center justify-content-center"
           aria-label="Send to Image Info"
           title={$t('gallery.send_to_image_info')}
+          disabled={!galleryManager.canAccessMedia}
           onclick={() => galleryManager.sendToImageInfo()}><Info size={16} /></button
         >
       {:else}

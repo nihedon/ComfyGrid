@@ -238,9 +238,8 @@
   />
   {#if !node.collapsed && containsWidgets.length > 0 && containsDrawableWidget}
     <div
-      class="widget-stack {nodeStyle}"
-      class:py-1={!widget && !isTextareaOnly}
-      class:px-2={!widget && !isTextareaOnly}
+      class="widget-wrapper {nodeStyle}"
+      class:compact={widget || isTextareaOnly}
       data-type={node.type}
     >
       {#each groupedWidgets as item (item.id)}

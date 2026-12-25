@@ -82,8 +82,8 @@ def fetch_bytes(url: str) -> bytes | None:
 
 def format_image_filename(url: str, image_info: dict, ext_override: str | None = None) -> str:
     ext = ext_override if ext_override else os.path.splitext(url)[1].lower()
-    batch_job_index = int(image_info.get("batchJobIndex", "0"))
-    suffix = "_" + str(batch_job_index) if batch_job_index else ""
+    sequence = int(image_info.get("gallerySequence", image_info.get("batchJobIndex", "0")))
+    suffix = f"_{sequence}" if sequence else ""
     try:
         template = state.opts.data.get("ComfyGrid.save.image_filename_format", "[{ckpt_name}]_{datetime}_({seed})")
         return template.format(**image_info) + suffix + ext
@@ -158,14 +158,16 @@ def get_datetime(image_info: dict) -> datetime:
     return datetime.now()
 
 
+def saved_image_root(output_dir: Path) -> Path:
+    return output_dir / state.opts.data.get("ComfyGrid.save.directory", "save")
+
+
 def make_directory(output_dir: Path, image_info: dict) -> Path:
-    save_dir = state.opts.data.get("ComfyGrid.save.directory", "save")
+    save_dir = saved_image_root(output_dir)
     if state.opts.data.get("ComfyGrid.save.create_subdirectory", True):
         template = state.opts.data.get("ComfyGrid.save.subdirectory_name_format", "{date}")
         subdir = template.format(**image_info)
-        save_dir = output_dir / save_dir / subdir
-    else:
-        save_dir = output_dir / save_dir
+        save_dir = save_dir / subdir
     save_dir.mkdir(parents=True, exist_ok=True)
     return save_dir
 

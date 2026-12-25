@@ -131,16 +131,6 @@
     overflow: auto;
   }
 
-  .loading-logs :global(.startup-logs-container) {
-    position: static;
-    width: 100%;
-    min-width: 0;
-  }
-
-  .loading-logs :global(.logs-content) {
-    line-height: 1.5;
-  }
-
   .loading-logs :global(.log-line) {
     color: var(--bs-secondary-color);
   }

@@ -168,6 +168,14 @@
         }
     }
 
+    .widget-wrapper {
+        @extend .widget-stack;
+        &:not(.compact):has(*) {
+            @extend .py-1;
+            @extend .px-2;
+        }
+    }
+
     .node-widget > .widget-stack:has(> :is(.dom-container, .bounding-boxes-widget):is(.fit-node, .fill-json)) {
         flex: 1 1 0;
         height: auto !important;
@@ -298,6 +306,17 @@
 
     .cm-content.cm-lineWrapping {
         height: 100%;
+    }
+}
+
+.comfyui-offline {
+    [inert]:not(#comfyui-page) {
+        filter: grayscale(65%);
+        opacity: 0.75;
+    }
+
+    .btn:disabled:not([inert] *) {
+        filter: grayscale(65%);
     }
 }
 

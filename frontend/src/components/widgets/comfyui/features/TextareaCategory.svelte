@@ -91,7 +91,9 @@
   {#if widget.isTranslating}
     <span class="badge text-bg-primary ms-2 fs-7 d-inline-flex align-items-center gap-1">
       <Loader2 size={14} class="spin" />
-      {$t('widget.translate.indicator')}
+      <span role="status">
+        {$t(`widget.translate.${widget.translationPhase}`)}
+      </span>
       <button
         type="button"
         class="btn text-white p-0 border-0 d-inline-flex align-items-center justify-content-center"
@@ -104,6 +106,7 @@
     </span>
   {:else if isTranslate && isManual && widget.isDirty}
     <button
+      disabled={widget.node.isMutedOrBypassed}
       class="badge btn btn-primary ms-2 px-2 d-inline-flex align-items-center gap-1"
       onclick={() => {
         if (onManualTranslate) {

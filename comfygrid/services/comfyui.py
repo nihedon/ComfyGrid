@@ -3,21 +3,24 @@ import json
 import logging
 import os
 import re
+import secrets
 import shlex
 import shutil
 import subprocess
 import sys
+import tempfile
 import threading
 from pathlib import Path
 from queue import Queue
 from typing import Literal
 from urllib.parse import urlparse, urlunparse
 
+import httpx
 import toml
 import websockets
-from fastapi import FastAPI
+from fastapi import FastAPI, HTTPException
 
-from comfygrid.core.args import parse_python_args
+from comfygrid.services.model_paths import ModelPaths
 from comfygrid.schemas.setup import WorkspaceInfo
 
 INSTALL_CONFIG = toml.load(Path("config", "install.toml"))
@@ -55,7 +58,11 @@ class ComfyUIService:
     connect_host: str = "127.0.0.1"
     connect_port: int = DEFAULT_COMFYUI_PORT
     comfyui_args: str = ""
-    output_directory: str = ""
+    _directories: dict | None = None
+    directory_revision = ""
+    _directory_token = ""
+    _directory_profile = None
+    _hook_workspace = None
     startup_log_clients: list = []
     startup_downloading: bool = False
     startup_log_queue: Queue
@@ -120,6 +127,7 @@ class ComfyUIService:
         self.comfyui_args = workspace.comfyui_args
 
     def apply_connect_config(self, connect_port: int, connect_host: str = "127.0.0.1"):
+        self._directories = None
         self.mode = "connect"
         self.connect_host = connect_host or "127.0.0.1"
         self.connect_port = connect_port
@@ -176,6 +184,43 @@ class ComfyUIService:
 
         await self.run(*self.last_args)
 
+    @property
+    def models_directory(self) -> ModelPaths:
+        if not self._directories:
+            raise HTTPException(503, "ComfyUI directories unavailable")
+        return self._directories["models"]
+
+    @property
+    def input_directory(self) -> Path:
+        if not self._directories:
+            raise HTTPException(503, "ComfyUI directories unavailable")
+        return self._directories["input"]
+
+    @property
+    def output_directory(self) -> str:
+        return str(self._directories["output"]) if self._directories else ""
+
+    @property
+    def temp_directory(self) -> str:
+        return str(self._directories["temp"]) if self._directories else ""
+
+    async def _refresh_directories(self):
+        url = f"http://127.0.0.1:{self.comfyui_port}/comfygrid/directories"
+        async with httpx.AsyncClient(trust_env=False, timeout=5) as client:
+            response = await client.get(url, headers={"X-ComfyGrid-Token": self._directory_token})
+            response.raise_for_status()
+            data = response.json()
+        paths = {name: Path(data[name]) for name in ("models", "input", "output", "temp")}
+        if not all(path.is_absolute() for path in paths.values()):
+            raise ValueError("Expected absolute ComfyUI paths")
+        models = ModelPaths.from_hook(paths["models"], data["folders"])
+        from comfygrid.services.file_service import clear_model_cache
+        clear_model_cache(models)
+        clear_model_cache(paths["input"])
+        if not self._directories or self._directories["models"] != models or self._directories["input"] != paths["input"]:
+            self.directory_revision = secrets.token_hex(8)
+        self._directories = {**data, **paths, "models": models}
+
     async def _launch(self):
         await self.exit()
 
@@ -183,15 +228,39 @@ class ComfyUIService:
 
         comfyui_args = self.last_args + shlex.split(self.comfyui_args)
 
+        # The setup form synchronizes --port with the port used by Caddy and
+        # the monitor. Pass it once, even for profiles with repeated overrides.
+        launch_args = []
+        for index, arg in enumerate(comfyui_args):
+            if arg == "--port" or arg.startswith("--port="):
+                continue
+            if index and comfyui_args[index - 1] == "--port" and not arg.startswith("--"):
+                continue
+            launch_args.append(arg)
+
         comfy_args = [
             "--listen", "127.0.0.1",
             "--port", str(self.comfyui_port),
             "--windows-standalone-build",
             "--preview-method", "auto",
-            *comfyui_args,
+            *launch_args,
             "--disable-auto-launch",
         ]
-        kwargs = parse_python_args(comfy_args)
+        profile = (self.comfyui_path, self.python_path, tuple(comfy_args))
+        if self._directory_profile != profile:
+            self._directories = None
+            self.directory_revision = ""
+        self._directory_profile = profile
+        # A different base can hide the installed custom_nodes directory.
+        # Register only our hook, never the other nodes from the original install.
+        if any(arg.partition("=")[0] == "--base-directory" for arg in comfyui_args):
+            self._hook_workspace = tempfile.TemporaryDirectory(prefix="comfygrid-hook-")
+            workspace = Path(self._hook_workspace.name)
+            shutil.copytree(Path.cwd() / "hook", workspace / "nodes" / "ComfyUI-comfygrid")
+            config = workspace / "hook.yaml"
+            config.write_text("comfygrid:\n  custom_nodes: nodes\n", encoding="utf-8")
+            comfy_args.extend(["--extra-model-paths-config", str(config)])
+        self._directory_token = secrets.token_urlsafe(32)
 
         try:
             self.proc = await asyncio.to_thread(
@@ -203,13 +272,13 @@ class ComfyUIService:
                     *comfy_args
                 ],
                 cwd=self.comfyui_path,
+                env={**os.environ, "COMFYGRID_DIRECTORY_TOKEN": self._directory_token},
                 stdout=subprocess.PIPE,
                 stderr=subprocess.STDOUT,
                 text=True,
                 encoding="utf-8",
                 errors="replace"
             )
-            self.output_directory = rel_to_abs(self.comfyui_path, kwargs.get("output-directory") or "output")
 
             threading.Thread(
                 target=self._monitor_output,
@@ -278,6 +347,12 @@ class ComfyUIService:
             try:
                 async with websockets.connect(ws_url, open_timeout=5, ping_interval=120, ping_timeout=120) as ws:
                     if not self.started:
+                        if self.mode == "launch":
+                            try:
+                                await self._refresh_directories()
+                            except (httpx.HTTPError, ValueError, TypeError, KeyError) as exc:
+                                logger.warning("Cannot load ComfyUI directories: %s", exc)
+                                self._broadcast_startup_log("ComfyGrid hook: directory information unavailable.")
                         self.started = True
                         logging.info("ComfyUI started successfully.")
                         await self._broadcast_status(True)
@@ -302,7 +377,7 @@ class ComfyUIService:
 
     async def _broadcast_status(self, started: bool):
         """Broadcast ComfyUI status to connected WebSocket clients"""
-        payload = {"type": "comfygrid.comfyui_status", "started": started}
+        payload = {"type": "comfygrid.comfyui_status", "started": started, "directoryRevision": self.directory_revision}
         disconnected = []
         for client in self.startup_log_clients:
             try:
@@ -357,8 +432,15 @@ class ComfyUIService:
             await self._broadcast_status(False)
         proc = self.proc
         self.proc = None
-        if proc is None:
-            return
+        try:
+            if proc is not None:
+                await self._terminate_process(proc)
+        finally:
+            if self._hook_workspace is not None:
+                self._hook_workspace.cleanup()
+                self._hook_workspace = None
+
+    async def _terminate_process(self, proc):
         proc.terminate()
         try:
             await asyncio.to_thread(proc.wait, timeout=10)

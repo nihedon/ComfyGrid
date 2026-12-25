@@ -2,6 +2,10 @@ import { ComfyUiApiHook } from '@/bridge/comfyui-api-hook';
 import { NodeDuplicationError, duplicateNodeAfter } from '@/bridge/node-duplication';
 import { nodeQueueManager } from '@/bridge/node-queue-manager';
 import { executionManager } from '@/managers/execution-manager';
+import { registerWorkflowTranslations } from '@/services/widget-translation-service';
+import { comfyGridApiClient } from '@/api/api-client';
+import { t } from '@/i18n/i18n';
+import { get } from 'svelte/store';
 import { translationManager } from '@/services/translation-service.svelte';
 import type { ComfyGraph, ComfyNode } from '@/types/comfy-model';
 import type { OpenWorkflowInfo, OpenWorkflowSnapshot, WorkflowCapture, WorkflowSaveResult } from '@/types/comfy-workflow';
@@ -45,6 +49,51 @@ export class ComfyUiBridge {
         const api = appState.comfyUiState.app?.comfyGridWorkflows;
         if (!api?.selectWorkflow) throw new Error('ComfyGrid workflow extension is unavailable. Restart ComfyUI to update it.');
         await api.selectWorkflow(path);
+    }
+
+    closeWorkflow(path: string, onActiveWorkflowChanged?: () => void): OpenWorkflowInfo {
+        const workflows = this.getOpenWorkflows();
+        const index = workflows.findIndex((workflow) => workflow.path === path);
+        const doc = appState.comfyUiState.window?.document;
+        const tabs = Array.from(doc?.querySelectorAll('[data-testid="workflow-tab"], .workflow-tab') ?? []);
+        if (
+            index === -1 ||
+            tabs.length !== workflows.length ||
+            tabs.some((tab, i) => tab.querySelector('.workflow-label')?.textContent?.trim() !== workflows[i].name.trim())
+        ) {
+            throw new Error('Could not identify the ComfyUI workflow tab to close.');
+        }
+
+        // Use the native close flow so ComfyUI handles unsaved edits and replacement tabs.
+        const button = tabs[index].querySelector<HTMLButtonElement>('button[data-testid="close-workflow-button"], button.close-button');
+        if (!button || button.disabled) throw new Error('ComfyUI workflow close button is unavailable.');
+        if (workflows[index].selected && onActiveWorkflowChanged) {
+            this.#watchActiveWorkflowClose(path, tabs[index], onActiveWorkflowChanged);
+        }
+        button.click();
+        return workflows[index];
+    }
+
+    #activeCloseObserver?: MutationObserver;
+
+    #watchActiveWorkflowClose(path: string, tab: Element, onChanged: () => void) {
+        this.#activeCloseObserver?.disconnect();
+        const frame = appState.comfyUiState.window;
+        const app = this.#app;
+        if (!frame) return;
+        const observer = new MutationObserver(() => {
+            if (frame !== appState.comfyUiState.window || app !== this.#app) {
+                observer.disconnect();
+                return;
+            }
+            if (tab.isConnected) return;
+            const workflows = this.getOpenWorkflows();
+            if (workflows.some((workflow) => workflow.path === path)) return;
+            observer.disconnect();
+            if (workflows.some((workflow) => workflow.selected)) onChanged();
+        });
+        this.#activeCloseObserver = observer;
+        observer.observe(frame.document.documentElement, { childList: true, subtree: true });
     }
 
     async saveWorkflow(promptName: (defaultName: string) => string | null): Promise<WorkflowSaveResult | null> {
@@ -109,6 +158,7 @@ export class ComfyUiBridge {
         graphId: string;
         name: string;
         nodes: ComfyNode[];
+        workflowPath?: string;
     }> {
         const app = appState.comfyUiState.app;
         const nodes: ComfyNode[] = app.rootGraph.nodes;
@@ -127,7 +177,26 @@ export class ComfyUiBridge {
             graphId: app.rootGraph.id,
             name: title,
             nodes,
+            workflowPath: activeWorkflow?.path,
         };
+    }
+
+    async #prepareGeneration(signal: AbortSignal): Promise<boolean> {
+        do {
+            if (!(await translationManager.waitForAllTranslations(signal)) || signal.aborted) return false;
+            const options = appState.optionState;
+            if (options.get('ComfyGrid.translation.engine') !== 'llama.cpp' || !options.get('ComfyGrid.llama.unload_before_generation')) return true;
+            try {
+                const result = await comfyGridApiClient.unloadTranslationModel(signal);
+                if (!result.ok) throw new Error(result.json?.detail || `HTTP ${result.status}`);
+            } catch (error) {
+                if (!signal.aborted) {
+                    appState.toastState.addToast({ type: 'error', message: get(t)('translation.unload_failed') + ' ' + String(error) });
+                }
+                return false;
+            }
+        } while (!signal.aborted && (translationManager.hasPendingTasks || translationManager.isTranslating));
+        return !signal.aborted;
     }
 
     /**
@@ -135,15 +204,18 @@ export class ComfyUiBridge {
      * @param batchCount - Number of batches to queue
      */
     async queuePrompt(batchCount: number): Promise<void> {
+        const app = this.#app;
+        if (!app || !appState.comfyUiState.available) return;
         const finishRequest = executionManager.beginExecutionRequest();
         let signal: AbortSignal | undefined;
         let isWaiting = false;
         try {
-            translationManager.registerPendingTranslations();
+            registerWorkflowTranslations();
             signal = translationManager.cancellationSignal;
             isWaiting = translationManager.isTranslating || translationManager.hasPendingTasks;
             if (isWaiting) translationManager.incrementPendingQueue(batchCount);
-            if (!(await translationManager.waitForAllTranslations(signal)) || signal.aborted) return;
+            if (!(await this.#prepareGeneration(signal)) || signal.aborted) return;
+            if (!appState.comfyUiState.available || app !== this.#app) return;
             await this.#app.queuePrompt(0, batchCount);
         } finally {
             if (isWaiting && !signal?.aborted) {
@@ -154,15 +226,18 @@ export class ComfyUiBridge {
     }
 
     async nodeQueue(payload: { nodeId: string }): Promise<void> {
+        const app = this.#app;
+        if (!app || !appState.comfyUiState.available) return;
         const finishRequest = executionManager.beginExecutionRequest();
         let signal: AbortSignal | undefined;
         let isWaiting = false;
         try {
-            translationManager.registerPendingTranslations();
+            registerWorkflowTranslations();
             signal = translationManager.cancellationSignal;
             isWaiting = translationManager.isTranslating || translationManager.hasPendingTasks;
             if (isWaiting) translationManager.incrementPendingQueue(1);
-            if (!(await translationManager.waitForAllTranslations(signal)) || signal.aborted) return;
+            if (!(await this.#prepareGeneration(signal)) || signal.aborted) return;
+            if (!appState.comfyUiState.available || app !== this.#app) return;
             const { nodeId } = payload;
             await nodeQueueManager.queueOutputNodes(this.#app, nodeId);
         } finally {

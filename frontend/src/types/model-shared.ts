@@ -1,6 +1,8 @@
 import type { LGraphCanvas } from 'litegraph.js';
 import type { ComfyNode, ComfyWidget } from './comfy-model';
 
+export type TranslationProgress = 'loading' | 'processing' | 'thinking' | 'generating';
+
 export type WidgetContext = {
     node: ComfyNode;
     widget: ComfyWidget;

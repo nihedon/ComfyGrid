@@ -167,6 +167,7 @@ class GalleryState {
     });
 
     readonly currentGalleryNode = $derived<GalleryNode | undefined>(this.currentGalleryNodes[this.#selectedNodeIndex] ?? this.currentGalleryNodes.at(-1));
+    readonly showNodeStrip = $derived(this.currentGalleryNodes.length > 1);
 
     // -----------------------------------------------------------------------
     // Selectors
@@ -290,6 +291,13 @@ class GalleryState {
         node.downloaded = true;
     }
 
+    discardIncompleteJob(jobId: string): void {
+        const record = this.#jobs.get(jobId);
+        if (!record || record.completed) return;
+        // A disconnected job may still be running and return during history sync.
+        this.#revokeAndDelete(jobId, false);
+    }
+
     deleteJob(jobId: string): void {
         this.#revokeAndDelete(jobId);
     }
@@ -332,7 +340,7 @@ class GalleryState {
         return this.#jobs.get(jobId)?.nodes.find((n) => n.nodeId === nodeId && n.batchJobIndex === batchJobIndex);
     }
 
-    #revokeAndDelete(jobId: string): void {
+    #revokeAndDelete(jobId: string, markViewed = true): void {
         const record = this.#jobs.get(jobId);
         if (!record) return;
         for (const node of record.nodes) {
@@ -344,7 +352,7 @@ class GalleryState {
                 }
             }
         }
-        comfyGridApiClient.patchJobViewed(jobId);
+        if (markViewed) comfyGridApiClient.patchJobViewed(jobId);
         this.#jobs.delete(jobId);
     }
 }

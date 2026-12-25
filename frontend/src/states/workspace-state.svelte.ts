@@ -17,9 +17,11 @@ export class Layout {
     readonly #jsonWidgetIds = new SvelteSet<string>();
     readonly #promptEditorWidgetIds = new SvelteSet<string>();
     readonly #translateWidgetIds = new SvelteSet<string>();
+    readonly #llamaTranslateModels = new SvelteMap<string, string>();
     readonly #translateModels = new SvelteMap<string, string>();
     readonly #translateSystems = new SvelteMap<string, string>();
     readonly #translateSeedModes = new SvelteMap<string, TranslationSeedMode>();
+    readonly #translateThinking = new SvelteMap<string, boolean>();
     #showRenderableLessNodes = $state<boolean>(false);
     #showControlLessNodes = $state<boolean>(false);
     #showCollapsedNodes = $state<boolean>(false);
@@ -76,14 +78,17 @@ export class Layout {
     get translateWidgetIds(): ReadonlySet<string> {
         return this.#translateWidgetIds;
     }
+    private get activeTranslateModels() {
+        return appState.optionState.get('ComfyGrid.translation.engine') === 'llama.cpp' ? this.#llamaTranslateModels : this.#translateModels;
+    }
     getTranslateModel(widgetId: string): string | undefined {
-        return this.#translateModels.get(widgetId);
+        return this.activeTranslateModels.get(widgetId);
     }
     setTranslateModel(widgetId: string, model: string) {
         if (model) {
-            this.#translateModels.set(widgetId, model);
+            this.activeTranslateModels.set(widgetId, model);
         } else {
-            this.#translateModels.delete(widgetId);
+            this.activeTranslateModels.delete(widgetId);
         }
     }
     getTranslateSystem(widgetId: string): string | undefined {
@@ -105,6 +110,13 @@ export class Layout {
         } else {
             this.#translateSeedModes.delete(widgetId);
         }
+    }
+    getTranslateThinking(widgetId: string): boolean | undefined {
+        return this.#translateThinking.get(widgetId);
+    }
+    setTranslateThinking(widgetId: string, think: boolean | undefined) {
+        if (think === undefined) this.#translateThinking.delete(widgetId);
+        else this.#translateThinking.set(widgetId, think);
     }
     get showRenderableLessNodes() {
         return this.#showRenderableLessNodes;
@@ -210,6 +222,9 @@ export class Layout {
                 }
             }
 
+            for (const key of this.#llamaTranslateModels.keys()) {
+                if (!validWidgetIds.has(key)) this.#llamaTranslateModels.delete(key);
+            }
             for (const key of Array.from(this.#translateModels.keys())) {
                 if (!validWidgetIds.has(key)) this.#translateModels.delete(key);
             }
@@ -218,6 +233,9 @@ export class Layout {
             }
             for (const key of Array.from(this.#translateSeedModes.keys())) {
                 if (!validWidgetIds.has(key)) this.#translateSeedModes.delete(key);
+            }
+            for (const key of Array.from(this.#translateThinking.keys())) {
+                if (!validWidgetIds.has(key)) this.#translateThinking.delete(key);
             }
             for (const id of Array.from(this.#translateWidgetIds)) {
                 if (!validWidgetIds.has(id)) this.#translateWidgetIds.delete(id);
@@ -282,9 +300,11 @@ export class Layout {
             jsonWidgetIds: [...this.#jsonWidgetIds],
             promptEditorWidgetIds: [...this.#promptEditorWidgetIds],
             translateWidgetIds: [...this.#translateWidgetIds],
+            llamaTranslateModels: Object.fromEntries(this.#llamaTranslateModels),
             translateModels: Object.fromEntries(Array.from(this.#translateModels.entries()).filter(([, v]) => Boolean(v))),
             translateSystems: Object.fromEntries(Array.from(this.#translateSystems.entries()).filter(([, v]) => Boolean(v))),
             translateSeedModes: Object.fromEntries(this.#translateSeedModes),
+            translateThinking: Object.fromEntries(this.#translateThinking),
             showRenderableLessNodes: this.#showRenderableLessNodes,
             showControlLessNodes: this.#showControlLessNodes,
             showCollapsedNodes: this.#showCollapsedNodes,
@@ -333,6 +353,8 @@ export class Layout {
         (layout.translateWidgetIds ?? []).forEach((widgetId) => {
             this.#translateWidgetIds.add(widgetId);
         });
+        this.#llamaTranslateModels.clear();
+        for (const [key, value] of Object.entries(layout.llamaTranslateModels ?? {})) this.#llamaTranslateModels.set(key, value);
         this.#translateModels.clear();
         Object.entries(layout.translateModels ?? {}).forEach(([key, value]) => {
             this.#translateModels.set(key, value);
@@ -345,6 +367,10 @@ export class Layout {
         Object.entries(layout.translateSeedModes ?? {}).forEach(([key, value]) => {
             if (value === 'fixed' || value === 'random') this.#translateSeedModes.set(key, value);
         });
+        this.#translateThinking.clear();
+        for (const [key, value] of Object.entries(layout.translateThinking ?? {})) {
+            if (typeof value === 'boolean') this.#translateThinking.set(key, value);
+        }
         if (layout.showRenderableLessNodes !== undefined) {
             this.#showRenderableLessNodes = layout.showRenderableLessNodes;
         } else {
@@ -411,7 +437,12 @@ class WorkspaceState {
         return this.#layout;
     }
     get errorWidgets(): ReadonlyMap<string, ReadonlySet<string>> {
-        return this.#errorWidgets;
+        const errors = new SvelteMap(this.#errorWidgets);
+        for (const node of this.#nodes.values()) {
+            if (!node.invalidWidgetIds.length) continue;
+            errors.set(node.id, new Set([...(errors.get(node.id) ?? []), ...node.invalidWidgetIds]));
+        }
+        return errors;
     }
 
     setGridStackBoard(key: string, gridStack: GridStack) {
@@ -455,11 +486,11 @@ class WorkspaceState {
     }
 
     hasErrorNode(nodeId: string) {
-        return this.#errorWidgets.has(nodeId);
+        return this.#errorWidgets.has(nodeId) || Boolean(this.#nodes.get(nodeId)?.invalidWidgetIds.length);
     }
 
     hasErrorWidget(nodeId: string, widgetId: string) {
-        return Boolean(this.#errorWidgets.get(nodeId)?.has(widgetId));
+        return Boolean(this.#errorWidgets.get(nodeId)?.has(widgetId) || this.#nodes.get(nodeId)?.invalidWidgetIds.includes(widgetId));
     }
 
     getLogicalNodes(groupId?: string): ComfyGridNode[] {

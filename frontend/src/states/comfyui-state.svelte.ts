@@ -5,6 +5,9 @@ import { ComfyUiBridge } from './comfyui-bridge.svelte';
 export type ComfyWindow = Window & { comfyAPI: { app: { app: ComfyApp }; api: { api: ComfyApi } } };
 
 class ComfyUiState {
+    mode = $state<'launch' | 'connect' | null>(null);
+    statusPending = $state(false);
+    workspaceReady = $state(false);
     transition = $state<'reload' | 'restart' | 'reconnect' | 'loading' | null>(null);
     transitionError = $state('');
     frameReloadVersion = $state(0);
@@ -14,6 +17,15 @@ class ComfyUiState {
     #bridge: ComfyUiBridge = $state(null);
     #iframe: HTMLIFrameElement | null = $state(null);
     #window: ComfyWindow | null = $state(null);
+
+    readonly available = $derived(this.#isBackendConnected && !this.statusPending && this.#started && this.#graphReady && !this.transition);
+    readonly recovering = $derived(this.workspaceReady && !this.available && this.transition !== 'loading');
+    readonly busy = $derived(!!this.transition && !this.transitionError && (this.transition === 'restart' || this.#started));
+    readonly canRestart = $derived(this.#isBackendConnected && !this.statusPending && this.mode === 'launch' && !this.busy);
+    readonly statusKey = $derived(!this.#isBackendConnected || this.statusPending ? 'comfyui.backend_offline'
+        : this.transitionError ? 'comfyui.failed'
+        : this.transition === 'restart' ? 'comfyui.restarting'
+        : this.#started ? 'comfyui.syncing' : 'comfyui.offline');
 
     readonly comfyAPI = $derived(this.#graphReady ? this.#window?.comfyAPI : null);
     readonly app = $derived(this.comfyAPI ? this.comfyAPI.app.app : null);

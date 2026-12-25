@@ -1,11 +1,40 @@
 <script lang="ts">
-  import { Info } from '@lucide/svelte';
+  import { comfyGridApiClient } from '@/api/api-client';
+  import { FolderOpen, RotateCw, Info } from '@lucide/svelte';
   import { t } from '@/i18n/i18n';
-  import { saveOptsWithCallback } from '@/services/options-service';
+  import { saveOptsWithCallback, waitForOptionSave } from '@/services/options-service';
   import { appState } from '@/states/app-state.svelte';
   import type { FormInfo } from '@/states/option-state.svelte';
 
   let { optionKey, formInfo }: { optionKey: string; formInfo: FormInfo } = $props();
+
+  const pathPicker = $derived(optionKey === 'ComfyGrid.llama.executable' || optionKey === 'ComfyGrid.llama.models_dir');
+  let availableModels = $state<string[]>([]);
+  let modelError = $state('');
+  let loadingModels = $state(false);
+
+  async function selectPath() {
+    const folder = optionKey === 'ComfyGrid.llama.models_dir';
+    const res = await comfyGridApiClient.postDialogFile(label, [['llama.cpp', 'llama-server.exe']], undefined, folder);
+    if (res.ok && res.json.path) handleChange(res.json.path);
+  }
+
+  async function loadModels() {
+    loadingModels = true;
+    modelError = '';
+    try {
+      await waitForOptionSave();
+      const res = await comfyGridApiClient.getLlmStatus('llama.cpp');
+      if (!res.ok) throw new Error(res.json?.detail || `HTTP ${res.status}`);
+      availableModels = res.json.models;
+      if (!availableModels.length) modelError = $t('ollama.no_models');
+    } catch (error) {
+      availableModels = [];
+      modelError = error instanceof Error ? error.message : String(error);
+    } finally {
+      loadingModels = false;
+    }
+  }
 
   // Computed properties for display
   const baseKey = $derived(optionKey.includes('.') ? optionKey.split('.').pop() : optionKey);
@@ -117,17 +146,25 @@
 {:else if formInfo.type === 'text'}
   <div class="vstack">
     {@render labelBlock()}
-    <div>
+    <div class:input-group={pathPicker || optionKey === 'ComfyGrid.llama.model'}>
       <input
         id={optionKey}
         class="form-control"
         type="text"
+        list={optionKey === 'ComfyGrid.llama.model' ? 'llama-model-options' : undefined}
         name={optionKey}
         placeholder={formInfo.placeholder ?? ''}
         value={currentValue}
         onchange={handleInputChange}
       />
+      {#if pathPicker}
+        <button type="button" class="btn btn-outline-secondary" onclick={selectPath} aria-label={label}><FolderOpen size={16} /></button>
+      {:else if optionKey === 'ComfyGrid.llama.model'}
+        <datalist id="llama-model-options">{#each availableModels as name (name)}<option value={name}></option>{/each}</datalist>
+        <button type="button" class="btn btn-outline-secondary" onclick={loadModels} disabled={loadingModels} title={$t('menu.reload')}><RotateCw size={16} /></button>
+      {/if}
     </div>
+    {#if modelError}<small class="text-danger">{modelError}</small>{/if}
   </div>
 {:else if formInfo.type === 'textarea'}
   <div class="vstack">

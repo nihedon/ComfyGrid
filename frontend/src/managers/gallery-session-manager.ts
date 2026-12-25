@@ -10,6 +10,10 @@ class GallerySession {
         return this.activeJobIds.size;
     }
 
+    get hasPendingExecutionRequests(): boolean {
+        return this.pendingExecutionRequests > 0;
+    }
+
     beginExecutionRequest(): boolean {
         const newBatch = this.activeJobIds.size === 0 && this.pendingExecutionRequests === 0;
         this.pendingExecutionRequests++;

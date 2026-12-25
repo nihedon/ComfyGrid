@@ -1,7 +1,8 @@
 <script lang="ts">
   import { t } from '@/i18n/i18n';
   import type { ComfyGridWidget } from '@/states/model-state.svelte';
-  import { type Model, type ModelTypes } from '@/states/storage-state.svelte';
+  import type { Model } from '@/states/storage-state.svelte';
+  import { getComboModelDirInfo } from '@/utils/combo';
   import AutoCompleteForm from './features/AutoCompleteForm.svelte';
   import ModalComboWidget from './features/ModalComboWidget.svelte';
 
@@ -15,33 +16,7 @@
 
   let { widget }: { widget: ComboWidget } = $props();
 
-  const modelDirInfo = $derived.by(() => {
-    const name = widget.name.toLowerCase();
-    if (name.includes('unet_name') || name.includes('ckpt_name') || name.includes('gguf_name')) {
-      return { dir: 'models', subdirs: ['checkpoints', 'diffusion_models', 'unet'] };
-    } else if (name.includes('vae_name')) {
-      return { dir: 'models', subdirs: ['vae'] };
-    } else if (name.includes('clip_name')) {
-      if (widget.node.type!.toLowerCase().indexOf('clipvision') >= 0) {
-        return { dir: 'models', subdirs: ['clip_vision'] };
-      } else {
-        return { dir: 'models', subdirs: ['clip', 'text_encoders'] };
-      }
-    } else if (name.includes('hypernetwork_name')) {
-      return { dir: 'models', subdirs: ['hypernetworks'] };
-    } else if (name.startsWith('lora_') || name.includes('lora_name')) {
-      return { dir: 'models', subdirs: ['loras'] };
-    } else if (name.includes('control_net_name') || name.includes('controlnet')) {
-      return { dir: 'models', subdirs: ['controlnet'] };
-    } else if (name.includes('yolo_model') || name.includes('vitpose_model')) {
-      return { dir: 'models', subdirs: ['detection'] };
-    } else if (name.includes('video') || name.includes('movie') || name.includes('anim')) {
-      return { dir: 'videos', subdirs: [] };
-    } else if (name.includes('image') || name === 'file') {
-      return { dir: 'images', subdirs: [] };
-    }
-    return null;
-  }) as { dir: ModelTypes; subdirs: string[] } | null;
+  const modelDirInfo = $derived(getComboModelDirInfo(widget.name, widget.node.type));
 
   function parseValue(rawValue: string | number): string | number {
     if (typeof rawValue === 'number') return rawValue;

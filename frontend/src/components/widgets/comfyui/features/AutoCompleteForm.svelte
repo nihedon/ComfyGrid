@@ -2,9 +2,10 @@
   import { onDestroy } from 'svelte';
   import jQuery from 'jquery';
   import { appState } from '@/states/app-state.svelte';
-  import { ComfyGridWidget } from '@/states/model-state.svelte';
+  import type { ComfyGridWidget } from '@/states/model-state.svelte';
   import type { Model, ModelTypes } from '@/states/storage-state.svelte';
   import { COMFY_NODE_MODE } from '@/types/model-shared';
+  import { acceptsUnlistedValue } from '@/utils/combo';
   import { getCachedItemSet, getCachedSearchIndex } from '@/utils/search-index-cache';
 
   type ComboWidget = ComfyGridWidget<
@@ -44,18 +45,14 @@
   const workspaceState = appState.workspaceState;
 
   const showNsfw = $derived(appState.optionState.get('ComfyGrid.ui.show_nsfw'));
-  const fixedValuesStr = $derived((widget.options?.fixed_values ?? []).map((v) => String(v)));
   const itemSet = $derived(getCachedItemSet(select));
+  const selectionValid = $derived(widget.node.selectionValidity?.[widget.id]);
 
   const isValid = $derived.by(() => {
     if (isValidOverride !== undefined) return isValidOverride;
+    if (selectionValid !== undefined) return selectionValid;
     const strValue = String(widget.value);
-    return (
-      itemSet.has(strValue) ||
-      strValue.toLocaleLowerCase() === 'none' ||
-      strValue.indexOf('Select ') === 0 ||
-      fixedValuesStr.includes(strValue)
-    );
+    return itemSet.has(strValue) || acceptsUnlistedValue(strValue, widget.options?.fixed_values);
   });
 
   let isAutoCompleteInitialized = false;
@@ -234,6 +231,8 @@
   });
 
   $effect(() => {
+    // Built-in selections are tracked by the node. Extensions can supply their own validation.
+    if (selectionValid !== undefined) return;
     if (widget.node.mode === COMFY_NODE_MODE.NORMAL && !isValid) {
       workspaceState.addErrorWidget(widget.node.id, widget.id);
     } else {

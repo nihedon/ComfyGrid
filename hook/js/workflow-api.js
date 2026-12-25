@@ -191,7 +191,15 @@ export function installWorkflowApi(app, host = window) {
       if (disposed) return [];
       connectStore();
       prune();
-      return workflows().map(describe);
+      // Read the same Pinia execution store as ComfyUI's workflow tabs.
+      // Older frontends may not expose this store through the Vue mount point.
+      const execution = host.document
+        ?.getElementById("vue-app")
+        ?.__vue_app__?.config?.globalProperties?.$pinia?._s?.get?.("execution");
+      return workflows().map((workflow) => ({
+        ...describe(workflow),
+        isRunning: execution?.getWorkflowStatus?.(workflow) === "running",
+      }));
     },
     async selectWorkflow(path) {
       if (disposed)

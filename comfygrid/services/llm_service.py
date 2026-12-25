@@ -2,12 +2,14 @@ import asyncio
 import json
 import logging
 import urllib.request
+from collections.abc import Callable
 from urllib.error import URLError
 from typing import TypedDict
 
 import httpx
 
 from comfygrid.domain import state
+from comfygrid.services.llama_server import llama_server
 
 logger = logging.getLogger(__name__)
 
@@ -79,10 +81,32 @@ def get_ollama_models() -> list[str]:
     return [model["name"] for model in get_ollama_model_details()]
 
 
-async def translate_text(model: str | None, prompt: str, system: str | None = None, seed_mode: str | None = None) -> str:
+async def translate_text(
+    model: str | None,
+    prompt: str,
+    system: str | None = None,
+    seed_mode: str | None = None,
+    *,
+    think: bool | None = None,
+    on_generation_started: Callable[[], None] | None = None,
+    on_phase: Callable[[str], None] | None = None,
+) -> str:
     """Translate text using local Ollama LLM."""
     if not prompt.strip():
         return prompt
+
+    if state.opts.data.get("ComfyGrid.translation.engine") == "llama.cpp":
+        opts = state.opts.data
+        try:
+            return await llama_server.translate(
+                model or opts.get("ComfyGrid.llama.model"), prompt,
+                system if system is not None else opts.get("ComfyGrid.ollama.system"),
+                seed_mode or opts.get("ComfyGrid.ollama.seed_mode"),
+                think if think is not None else opts.get("ComfyGrid.ollama.think", False),
+                on_generation_started, on_phase,
+            )
+        except (ValueError, OSError, RuntimeError, httpx.HTTPError) as exc:
+            raise TranslationError("failed", "llama.cpp translation failed.", str(exc)) from exc
 
     models = await asyncio.to_thread(get_ollama_models)
     if not models:
@@ -102,6 +126,7 @@ async def translate_text(model: str | None, prompt: str, system: str | None = No
         "model": model,
         "prompt": prompt,
         "stream": True,
+        "think": think if think is not None else state.opts.data.get("ComfyGrid.ollama.think", False) is True,
         "options": {
             "temperature": 0.3,
             "seed": -1 if (seed_mode or state.opts.data.get("ComfyGrid.ollama.seed_mode", "fixed")) == "random" else 0,
@@ -116,34 +141,43 @@ async def translate_text(model: str | None, prompt: str, system: str | None = No
         parts: list[str] = []
         completed = False
         async with httpx.AsyncClient(timeout=httpx.Timeout(120.0, connect=3.0)) as client:
-            async with client.stream(
-                "POST",
-                f"{ollama_base_url}/api/generate",
-                json=payload,
-                headers={"User-Agent": "ComfyGrid"},
-            ) as response:
-                if not response.is_success:
-                    await response.aread()
-                    try:
-                        body = response.json()
-                        details = str(body.get("error", "")) if isinstance(body, dict) else ""
-                    except ValueError:
-                        details = response.text if "html" not in response.headers.get("content-type", "").lower() else ""
-                    raise TranslationError(
-                        "ollama_error", f"Ollama returned HTTP {response.status_code}.",
-                        f"HTTP {response.status_code}\n{details[:8192]}" if details else "",
-                        504 if response.status_code == 504 else 502,
-                    )
-                async for line in response.aiter_lines():
-                    if not line:
-                        continue
-                    data = json.loads(line)
-                    if data.get("error"):
-                        raise TranslationError("ollama_error", "Ollama translation failed.", str(data["error"])[:8192])
-                    parts.append(data.get("response", ""))
-                    if data.get("done"):
-                        completed = True
-                        break
+            while True:
+                async with client.stream(
+                    "POST",
+                    f"{ollama_base_url}/api/generate",
+                    json=payload,
+                    headers={"User-Agent": "ComfyGrid"},
+                ) as response:
+                    if not response.is_success:
+                        await response.aread()
+                        try:
+                            body = response.json()
+                            details = str(body.get("error", "")) if isinstance(body, dict) else ""
+                        except ValueError:
+                            details = response.text if "html" not in response.headers.get("content-type", "").lower() else ""
+                        if response.status_code == 400 and payload["think"] is True and "does not support thinking" in details.casefold():
+                            payload["think"] = False
+                            continue
+                        raise TranslationError(
+                            "ollama_error", f"Ollama returned HTTP {response.status_code}.",
+                            f"HTTP {response.status_code}\n{details[:8192]}" if details else "",
+                            504 if response.status_code == 504 else 502,
+                        )
+                    async for line in response.aiter_lines():
+                        if not line:
+                            continue
+                        data = json.loads(line)
+                        if data.get("error"):
+                            raise TranslationError("ollama_error", "Ollama translation failed.", str(data["error"])[:8192])
+                        chunk = data.get("response", "")
+                        if chunk and not parts and on_generation_started is not None:
+                            on_generation_started()
+                        if chunk:
+                            parts.append(chunk)
+                        if data.get("done"):
+                            completed = True
+                            break
+                break
         if not completed:
             raise TranslationError("incomplete", "Ollama translation stream ended before completion.")
         translated = "".join(parts).strip()

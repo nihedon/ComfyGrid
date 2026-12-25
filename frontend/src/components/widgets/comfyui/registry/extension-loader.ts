@@ -11,6 +11,16 @@ export interface ExtensionMatchResult {
     customElement?: string;
 }
 
+interface ModelSelectionElement extends CustomElementConstructor {
+    getModelSelection?: (widget: ComfyGridWidget) => { category: string; path: string } | null;
+}
+
+// Extensions can expose their selection before mounting. Null means the selection is disabled.
+export function getExtensionModelSelection(tag: string, widget: ComfyGridWidget) {
+    const element = globalThis.customElements?.get(tag) as ModelSelectionElement | undefined;
+    return element?.getModelSelection?.(widget);
+}
+
 export interface CustomElementTemplateInfo {
     extensionId: string;
     templateFile?: string;

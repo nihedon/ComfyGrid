@@ -138,10 +138,8 @@
 
 <style lang="scss">
   .startup-logs-container {
-    position: absolute;
-    top: calc(100% / 2 + 3rem);
-    width: 80%;
-    min-width: 800px;
+    width: 100%;
+    min-width: 0;
     overflow: hidden;
 
     .logs-content {
@@ -149,7 +147,7 @@
       overflow-y: auto;
       font-family: 'Courier New', monospace;
       font-size: 0.875rem;
-      line-height: 1;
+      line-height: 1.5;
 
       .log-line {
         white-space: pre-wrap;

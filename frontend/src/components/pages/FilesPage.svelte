@@ -10,7 +10,6 @@
   type ModelTabDefine = {
     title: string;
     subdirs?: string[];
-    action?: (model: Model) => void;
   };
 
   const uiState = appState.uiState;
@@ -24,30 +23,28 @@
     models: {
       title: 'Models',
       subdirs: ['checkpoints', 'unet', 'diffusion_models'],
-      action: (model: Model) => showDescription(model, ['checkpoints', 'unet', 'diffusion_models']),
     },
     loras: {
       title: 'LoRAs',
       subdirs: ['loras'],
-      action: (model: Model) => showDescription(model, ['loras']),
     },
     embeddings: {
       title: 'Embeddings',
       subdirs: ['embeddings'],
-      action: (model: Model) => showDescription(model, ['embeddings']),
     },
     hypernetworks: {
       title: 'Hypernetworks',
       subdirs: ['hypernetworks'],
-      action: (model: Model) => showDescription(model, ['hypernetworks']),
     },
   };
 
   const activeTab = $derived(tabs[activeTabId]);
 
-  async function showDescription(model: Model, subdirs: string[]) {
+  async function showDescription(model: Model, models: readonly Model[]) {
+    const subdirs = activeTab.subdirs;
     await fetchModelDetails(model);
-    appState.descriptionModalState.show(model, subdirs);
+    if (subdirs && activeTab.subdirs === subdirs)
+      appState.descriptionModalState.show(model, subdirs, models);
   }
 </script>
 
@@ -68,7 +65,7 @@
           <WorkflowPage />
         {:else if activeTab?.subdirs}
           {#key activeTabId}
-            <ModelList dir="models" subdirs={activeTab.subdirs} action={activeTab.action} />
+            <ModelList dir="models" subdirs={activeTab.subdirs} action={showDescription} />
           {/key}
         {/if}
       </InnerTabContainer>

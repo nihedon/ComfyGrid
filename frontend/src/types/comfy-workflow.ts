@@ -4,6 +4,7 @@ export interface OpenWorkflowInfo {
     selected: boolean;
     isModified: boolean;
     isLoaded: boolean;
+    isRunning?: boolean;
 }
 
 export interface OpenWorkflowSnapshot extends OpenWorkflowInfo {

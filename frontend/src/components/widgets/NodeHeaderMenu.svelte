@@ -180,6 +180,7 @@
         });
       } else if (
         category === 'translate' &&
+        !target.node.isMutedOrBypassed &&
         target.isDirty &&
         appState.optionState.get('ComfyGrid.ollama.translate_timing') === 'manual'
       ) {

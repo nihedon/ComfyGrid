@@ -1,16 +1,18 @@
 <script lang="ts">
+  import { translationModelOption } from '@/services/widget-translation-service';
   import { untrack } from 'svelte';
   import { Loader2, RotateCw, Settings, TriangleAlert } from '@lucide/svelte';
   import { Modal } from 'bootstrap';
   import { comfyGridApiClient } from '@/api/api-client';
   import { t } from '@/i18n/i18n';
   import { saveLayoutObject } from '@/services/gridstack-service';
-  import { saveOptsWithCallback } from '@/services/options-service';
+  import { saveOptsWithCallback, waitForOptionSave } from '@/services/options-service';
   import { appState } from '@/states/app-state.svelte';
   import type { TranslationSeedMode } from '@/types/layout';
 
   let modalElement = $state<HTMLDivElement>();
   let bsModal: Modal | null = null;
+
   let isSaving = $state(false);
 
   const optionState = appState.optionState;
@@ -20,13 +22,15 @@
   let model = $state('');
   let system = $state('');
   let seedMode = $state<TranslationSeedMode>('fixed');
+  let thinkingMode = $state<'global' | 'on' | 'off'>('global');
   let useGlobalModel = $state(true);
   let useGlobalSystem = $state(true);
   let useGlobalSeedMode = $state(true);
 
   let models = $state<string[]>([]);
   let modelSizes = $state<Record<string, number | null>>({});
-  let hasLoadedModels = false;
+
+  let modelRequestId = 0;
   let loadingModels = $state(false);
   let isAvailable = $state(true);
   let modelLoadFailed = $state(false);
@@ -35,13 +39,16 @@
   const modalState = appState.ollamaSettingModalState;
 
   async function fetchModels() {
-    if (loadingModels) return;
+    const requestId = ++modelRequestId;
     loadingModels = true;
-    hasLoadedModels = false;
+
     modelLoadFailed = false;
     modelLoadError = '';
     try {
-      const res = await comfyGridApiClient.getLlmStatus();
+      await waitForOptionSave();
+      const engine = optionState.get('ComfyGrid.translation.engine') === 'llama.cpp' ? 'llama.cpp' : 'ollama';
+      const res = await comfyGridApiClient.getLlmStatus(engine);
+      if (requestId !== modelRequestId) return;
       if (!res.ok) {
         const detail = typeof res.json?.detail === 'string' ? res.json.detail : '';
         throw new Error([`HTTP ${res.status}`, detail].filter(Boolean).join(': '));
@@ -51,16 +58,17 @@
         !Array.isArray(res.json.models) ||
         !res.json.models.every((name) => typeof name === 'string' && name.trim() !== '')
       ) {
-        throw new Error('Invalid Ollama model list response.');
+        throw new Error('Invalid translation model list response.');
       }
       models = [...new Set(res.json.models)];
       modelSizes = res.json.model_sizes ?? {};
       isAvailable = res.json.available && models.length > 0;
-      hasLoadedModels = isAvailable;
+
       if (!model && models.length > 0) {
         model = models[0];
       }
     } catch (e) {
+      if (requestId !== modelRequestId) return;
       console.error('Failed to fetch LLM status:', e);
       isAvailable = false;
       models = [];
@@ -68,7 +76,7 @@
       modelLoadFailed = true;
       modelLoadError = e instanceof Error ? e.message : '';
     } finally {
-      loadingModels = false;
+      if (requestId === modelRequestId) loadingModels = false;
     }
   }
 
@@ -100,21 +108,17 @@
       const customModel = layout.getTranslateModel(wId);
       const customSystem = layout.getTranslateSystem(wId);
       const customSeedMode = layout.getTranslateSeedMode(wId);
+      const customThinking = layout.getTranslateThinking(wId);
 
       useGlobalModel = !customModel;
       useGlobalSystem = !customSystem;
       useGlobalSeedMode = !customSeedMode;
 
-      model = customModel ?? optionState.get('ComfyGrid.ollama.model') ?? '';
+      model = customModel ?? optionState.get(translationModelOption()) ?? '';
       system = customSystem ?? optionState.get('ComfyGrid.ollama.system') ?? '';
       seedMode = customSeedMode ?? optionState.get('ComfyGrid.ollama.seed_mode') ?? 'fixed';
-      untrack(() => {
-        if (!hasLoadedModels) {
-          void fetchModels();
-        } else if (!model && models.length > 0) {
-          model = models[0];
-        }
-      });
+      thinkingMode = customThinking === undefined ? 'global' : customThinking ? 'on' : 'off';
+      untrack(() => void fetchModels());
       bsModal.show();
     } else {
       bsModal.hide();
@@ -128,7 +132,7 @@
     let globalChanged = false;
 
     if (useGlobalModel) {
-      optionState.set('ComfyGrid.ollama.model', model);
+      optionState.set(translationModelOption(), model);
       layout.setTranslateModel(wId, '');
       globalChanged = true;
     } else {
@@ -152,6 +156,7 @@
     } else {
       layout.setTranslateSeedMode(wId, seedMode);
     }
+    layout.setTranslateThinking(wId, thinkingMode === 'global' ? undefined : thinkingMode === 'on');
 
     if (globalChanged) {
       saveOptsWithCallback();
@@ -172,7 +177,7 @@
     <div class="modal-content">
       <div class="modal-header">
         <h5 class="modal-title d-flex align-items-center gap-2">
-          <Settings size={18} /> Ollama Settings
+          <Settings size={18} /> {$t('node.menu.ollama_settings')}
         </h5>
         <button type="button" class="btn-close" aria-label="Close" onclick={handleClose}></button>
       </div>
@@ -200,7 +205,7 @@
                 bind:checked={useGlobalModel}
                 onchange={() => {
                   if (useGlobalModel) {
-                    model = optionState.get('ComfyGrid.ollama.model') ?? '';
+                    model = optionState.get(translationModelOption()) ?? '';
                   }
                 }}
               />
@@ -301,6 +306,16 @@
                 {$t(`opts.ComfyGrid.ollama.seed_mode.choice.${mode}`)}
               </option>
             {/each}
+          </select>
+        </div>
+        <div>
+          <label for="ollama-thinking-mode" class="form-label mb-1">
+            {$t('opts.ComfyGrid.ollama.think.label')}
+          </label>
+          <select id="ollama-thinking-mode" class="form-select" bind:value={thinkingMode}>
+            <option value="global">{$t('ollama.use_global')}</option>
+            <option value="on">{$t('ollama.think.on')}</option>
+            <option value="off">{$t('ollama.think.off')}</option>
           </select>
         </div>
       </div>

@@ -1,4 +1,6 @@
 import { comfyGridApiClient, comfyUiApiClient } from '@/api/api-client';
+import { showDesktopNotification } from '@/services/desktop-notification';
+import { translationManager } from '@/services/translation-service.svelte';
 import { appState } from '@/states/app-state.svelte';
 import type { DialogType } from '@/states/dialog-state.svelte';
 import type { JobInfo } from '@/states/job-state.svelte';
@@ -6,6 +8,8 @@ import type { ImageInfo } from '@/types/model-shared';
 import logger from '@/utils/logger';
 import { gallerySession } from './gallery-session-manager';
 import { mediaProcessor } from './media-processor';
+
+const COMPLETION_NOTIFICATION_DELAY_MS = 1000;
 
 /**
  * Maps ComfyGrid WebSocket execution events to UI state and orchestrates the job lifecycle.
@@ -21,6 +25,7 @@ import { mediaProcessor } from './media-processor';
 class ExecutionManager {
     #lastQueueRemaining: number = -1;
     #isRestoring = false;
+    #syncVersion = 0;
 
     beginExecutionRequest(): () => void {
         const shouldClearGallery = gallerySession.beginExecutionRequest();
@@ -30,7 +35,10 @@ class ExecutionManager {
             gallerySession.finishExecutionRequest();
             throw error;
         }
-        return () => gallerySession.finishExecutionRequest();
+        return () => {
+            gallerySession.finishExecutionRequest();
+            if (this.#completionNotificationPending) this.notifyTaskFinished();
+        };
     }
 
     handleSamplingInfo(payload: { jobId: string; [key: string]: string }) {
@@ -256,6 +264,22 @@ class ExecutionManager {
         return null;
     }
 
+    handleDisconnect() {
+        if (this.#notifyTimeout !== null) globalThis.clearTimeout(this.#notifyTimeout);
+        this.#notifyTimeout = null;
+        this.#completionNotificationPending = false;
+        ++this.#syncVersion;
+        this.#isRestoring = false;
+        translationManager.cancelAll();
+        this.#lastQueueRemaining = -1;
+        this.handleTaskFinished();
+        appState.galleryState.setRestorationComplete();
+        for (const id of appState.galleryState.getIncompleteJobIds()) {
+            appState.jobState.deleteJob(id);
+            appState.galleryState.discardIncompleteJob(id);
+        }
+    }
+
     handleTaskFinished() {
         gallerySession.clearTrackedJobs();
         appState.executionState.progress.clear();
@@ -264,24 +288,25 @@ class ExecutionManager {
         appState.executionState.setProcessingJobId('');
     }
 
-    private notifyTimeout: number | null = null;
+    #notifyTimeout: number | null = null;
+    #completionNotificationPending = false;
 
     private notifyTaskFinished() {
-        if (this.notifyTimeout !== null) {
-            globalThis.clearTimeout(this.notifyTimeout);
+        this.#completionNotificationPending = true;
+        if (this.#notifyTimeout !== null) {
+            globalThis.clearTimeout(this.#notifyTimeout);
+            this.#notifyTimeout = null;
         }
+        if (gallerySession.hasPendingExecutionRequests) return;
 
-        this.notifyTimeout = globalThis.setTimeout(() => {
-            Notification.requestPermission().then((permission) => {
-                if (permission === 'granted') {
-                    const notif: { body: string; icon?: string } = { body: 'Generation completed' };
-                    const thumbnail = mediaProcessor.getLastThumbnail();
-                    if (thumbnail) notif.icon = thumbnail;
-                    new Notification('ComfyGrid', notif);
-                }
-            });
-            this.notifyTimeout = null;
-        }, 500);
+        this.#notifyTimeout = globalThis.setTimeout(() => {
+            this.#notifyTimeout = null;
+            // Fast jobs can finish while the next prompt of the same batch is still being submitted.
+            if (gallerySession.hasPendingExecutionRequests || gallerySession.activeCount > 0) return;
+            this.#completionNotificationPending = false;
+            const thumbnail = mediaProcessor.getLastThumbnail();
+            void showDesktopNotification({ body: 'Generation completed', icon: thumbnail || undefined });
+        }, COMPLETION_NOTIFICATION_DELAY_MS);
     }
 
     // -----------------------------------------------------------------------
@@ -348,14 +373,17 @@ class ExecutionManager {
     // -----------------------------------------------------------------------
 
     async syncStateFromComfyUi() {
+        const version = ++this.#syncVersion;
         this.#isRestoring = true;
         appState.galleryState.beginRestoration();
         try {
-            await this.#appendQueueFromComfyUi();
-            await this.#restoreFromHistory();
+            await this.#appendQueueFromComfyUi(version);
+            if (version !== this.#syncVersion) return;
+            await this.#restoreFromHistory(version);
+            if (version !== this.#syncVersion) return;
             this.#cleanupOrphanedIncompleteJobs();
         } finally {
-            this.#isRestoring = false;
+            if (version === this.#syncVersion) this.#isRestoring = false;
         }
 
         if (appState.executionState.queueJobIds.size === 0) {
@@ -407,9 +435,10 @@ class ExecutionManager {
         }
     }
 
-    async #restoreImagesFromHistoryOutputs(jobId: string, outputs: Record<string, { images: ImageInfo[] }>) {
+    async #restoreImagesFromHistoryOutputs(jobId: string, outputs: Record<string, { images: ImageInfo[] }>, version: number) {
         const origin = document.location.origin;
         for (const [nodeId, outputData] of Object.entries(outputs)) {
+            if (version !== this.#syncVersion) return;
             if (!outputData.images) continue;
             const images = outputData.images.map((img) => {
                 const query = new URLSearchParams({
@@ -423,15 +452,16 @@ class ExecutionManager {
         }
     }
 
-    async #appendQueueFromComfyUi() {
+    async #appendQueueFromComfyUi(version: number) {
         const json = await this.#checkJobStatus();
 
-        if (this.#lastQueueRemaining === 0) {
+        if (version !== this.#syncVersion || this.#lastQueueRemaining === 0) {
             return;
         }
 
         for (const [jobId, status] of Object.entries(json)) {
             const queueData = await this.#makePromptQueueData(jobId);
+            if (version !== this.#syncVersion) return;
             this.#restoreJobWithoutBatchClear(jobId, {
                 nodeIds: queueData?.nodeIds ?? [],
                 ckpt_name: queueData?.ckpt_name,
@@ -445,14 +475,22 @@ class ExecutionManager {
         }
     }
 
-    async #restoreFromHistory() {
+    async #restoreFromHistory(version: number) {
         const [historyRes, allJobsRes] = await Promise.all([comfyUiApiClient.history(), comfyGridApiClient.getAllJobs()]);
-        if (!historyRes.ok) return;
+        if (version !== this.#syncVersion || !historyRes.ok) return;
 
         const historyJson = historyRes.json;
         const backendJobs = allJobsRes.ok ? allJobsRes.json : {};
 
         const promises: Promise<void>[] = [];
+        const restoreJob = async (jobId: string) => {
+            try {
+                await this.#restoreImagesFromHistoryOutputs(jobId, historyJson[jobId].outputs, version);
+                if (version === this.#syncVersion) this.handleExecutionSuccess({ jobId });
+            } finally {
+                if (version === this.#syncVersion) appState.galleryState.upsertJob(jobId, { isRestoring: false });
+            }
+        };
 
         for (const jobId of appState.executionState.queueJobIds.keys()) {
             if (appState.galleryState.isJobCompleted(jobId)) continue;
@@ -461,15 +499,7 @@ class ExecutionManager {
 
             appState.galleryState.upsertJob(jobId, { isRestoring: true });
 
-            const p = (async () => {
-                try {
-                    await this.#restoreImagesFromHistoryOutputs(jobId, historyEntry.outputs);
-                    this.handleExecutionSuccess({ jobId });
-                } finally {
-                    appState.galleryState.upsertJob(jobId, { isRestoring: false });
-                }
-            })();
-            promises.push(p);
+            promises.push(restoreJob(jobId));
         }
 
         const incompleteJobIds = appState.galleryState
@@ -481,6 +511,7 @@ class ExecutionManager {
                 return { jobId, queueData };
             }),
         );
+        if (version !== this.#syncVersion) return;
         for (const { jobId, queueData } of queueDataResults) {
             this.#restoreJobWithoutBatchClear(jobId, {
                 nodeIds: queueData?.nodeIds ?? [],
@@ -492,16 +523,7 @@ class ExecutionManager {
             });
         }
         for (const { jobId } of queueDataResults) {
-            const historyEntry = historyJson[jobId];
-            const p = (async () => {
-                try {
-                    await this.#restoreImagesFromHistoryOutputs(jobId, historyEntry.outputs);
-                    this.handleExecutionSuccess({ jobId });
-                } finally {
-                    appState.galleryState.upsertJob(jobId, { isRestoring: false });
-                }
-            })();
-            promises.push(p);
+            promises.push(restoreJob(jobId));
         }
 
         for (const [jobId, jobData] of Object.entries(backendJobs)) {
@@ -521,15 +543,7 @@ class ExecutionManager {
                 isRestoring: true,
             });
 
-            const p = (async () => {
-                try {
-                    await this.#restoreImagesFromHistoryOutputs(jobId, historyEntry.outputs);
-                    this.handleExecutionSuccess({ jobId });
-                } finally {
-                    appState.galleryState.upsertJob(jobId, { isRestoring: false });
-                }
-            })();
-            promises.push(p);
+            promises.push(restoreJob(jobId));
         }
 
         await Promise.all(promises);

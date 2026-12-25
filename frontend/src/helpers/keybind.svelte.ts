@@ -38,6 +38,8 @@ async function saveCurrentWorkflow() {
 }
 
 function handleKeyDown(e: KeyboardEvent) {
+    const savingImage = (e.ctrlKey || e.metaKey) && !e.shiftKey && e.key === 's';
+    if (!appState.comfyUiState.available && !savingImage) return;
     if ((e.ctrlKey || e.metaKey) && !e.altKey && e.shiftKey && e.key.toLowerCase() === 's') {
         if (e.defaultPrevented) return;
         e.preventDefault();
@@ -53,7 +55,7 @@ function handleKeyDown(e: KeyboardEvent) {
     if (e.ctrlKey || e.metaKey) {
         if (e.key === 's') {
             const currentGalleryJob = appState.galleryState.currentGalleryJob;
-            if (currentGalleryJob) {
+            if (currentGalleryJob && galleryManager.canAccessMedia) {
                 e.preventDefault();
 
                 const metadata = currentGalleryJob.metadata ?? {};

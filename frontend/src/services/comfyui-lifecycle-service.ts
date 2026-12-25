@@ -1,3 +1,4 @@
+import { showDesktopNotification } from '@/services/desktop-notification';
 import { get } from 'svelte/store';
 import { comfyGridApiClient } from '@/api/api-client';
 import { t } from '@/i18n/i18n';
@@ -26,6 +27,7 @@ function currentApp(): ComfyApp | null {
 
 function armTimeout() {
     clearTimeout(timer);
+    if (state.workspaceReady && state.transition !== 'restart' && !state.started) return;
     if (!state.transition || state.transitionError || (!synchronizing && downloading)) return;
     const token = generation;
     timer = setTimeout(() => fail(token, 'log.comfyui.lifecycle.timeout'), synchronizing ? TRANSITION_TIMEOUT_MS : STARTUP_IDLE_TIMEOUT_MS);
@@ -94,7 +96,8 @@ export function reloadComfyUi() {
 }
 
 export async function restartComfyUi() {
-    if (state.transition && !state.transitionError) return;
+    if (state.mode === 'connect' || state.isBackendConnected === false || state.statusPending) return;
+    if (state.transition && !state.transitionError && !(state.transition !== 'restart' && !state.started)) return;
     const token = begin('restart');
     try {
         const response = await comfyGridApiClient.postRestart();
@@ -114,12 +117,22 @@ export function updateComfyUiConnection(started: boolean) {
     state.started = started;
     if (!started) {
         if (!wasStarted) return;
-        appState.executionState.clearQueueJobIds();
-        if (!state.transition) begin('reconnect');
+        const unexpected = state.workspaceReady && state.transition !== 'restart' && state.transition !== 'reconnect';
+        executionManager.handleDisconnect();
+        if (!state.transition || state.transition === 'loading') begin('reconnect');
         previousGraphReady = false;
         state.graphReady = false;
-    } else if (!wasStarted && currentApp()) {
+        synchronizing = false;
+        armTimeout();
+        if (unexpected) {
+            const message = get(t)('comfyui.disconnected');
+            appState.toastState.addToast({ type: 'warning', message });
+            void showDesktopNotification({ body: message, tag: 'comfygrid-comfyui-disconnected' });
+        }
+    } else if (!wasStarted && (currentApp() || state.workspaceReady)) {
         if (!state.transition) begin('reconnect');
+        state.transitionError = '';
+        armTimeout();
         state.frameReloadVersion++;
     }
 }
@@ -141,8 +154,10 @@ export async function handleComfyUiGraphReady(app: ComfyApp) {
             synchronizedApp = app;
         }
         if (!isCurrent()) return;
-        if (appState.uiState.activePageId === 'grid') await workflowManager.loadCurrentWorkflow();
-        else appState.uiState.needRefresh = true;
+        if (appState.uiState.activePageId === 'grid') {
+            await workflowManager.loadCurrentWorkflow();
+            if (isCurrent()) appState.uiState.needRefresh = false;
+        } else appState.uiState.needRefresh = true;
         if (!isCurrent()) return;
         clearTimeout(timer);
         previousApp = null;
